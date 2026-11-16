@@ -1,8 +1,10 @@
 import './style.css';
 import {
   loadActiveSourceId,
+  loadProxyUrl,
   loadSavedSources,
   saveActiveSourceId,
+  saveProxyUrl,
   saveSources,
 } from './services/storage';
 import { DEFAULT_SOURCES, getAdapter } from './sources/registry';
@@ -289,6 +291,7 @@ class CvsTvApp {
     const modal = document.querySelector('#settings-modal')!;
     modal.classList.remove('hidden');
 
+    const proxyUrl = loadProxyUrl();
     const itemsHtml = this.sources
       .map(
         (s) => `
@@ -312,7 +315,19 @@ class CvsTvApp {
           <h2>Kaynak Adreslerini Düzenle</h2>
           <button class="btn-secondary" id="settings-cancel-btn" data-focusable="true">İptal</button>
         </div>
-        <div class="settings-list">${itemsHtml}</div>
+        <div class="settings-list">
+          ${itemsHtml}
+          <div class="settings-item">
+            <label for="proxy-url-input">Proxy Adresi (Referer/CORS Aşımı - Opsiyonel)</label>
+            <input
+              id="proxy-url-input"
+              type="text"
+              value="${proxyUrl}"
+              placeholder="Örn: http://192.168.34.10:5173"
+              data-focusable="true"
+            />
+          </div>
+        </div>
         <div class="settings-actions">
           <button class="btn-primary" id="settings-save-btn" data-focusable="true">Kaydet ve Yenile</button>
         </div>
@@ -328,6 +343,10 @@ class CvsTvApp {
           target.baseUrl = input.value.trim().replace(/\/+$/, '');
         }
       });
+      const proxyInput = modal.querySelector<HTMLInputElement>('#proxy-url-input');
+      if (proxyInput) {
+        saveProxyUrl(proxyInput.value);
+      }
       saveSources(this.sources);
       this.closeModals();
       this.loadHome();

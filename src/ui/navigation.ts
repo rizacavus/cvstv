@@ -12,6 +12,19 @@ export class SpatialNavigator {
 
   public init(): void {
     window.addEventListener('keydown', this.handleKeyDown);
+    try {
+      const tizen = (window as unknown as { tizen?: { tvinputdevice?: { registerKeyBatch: (k: string[]) => void } } }).tizen;
+      tizen?.tvinputdevice?.registerKeyBatch([
+        'MediaPlayPause',
+        'MediaPlay',
+        'MediaPause',
+        'MediaStop',
+        'MediaFastForward',
+        'MediaRewind',
+      ]);
+    } catch {
+      // Ignore on non-Tizen browsers
+    }
   }
 
   public destroy(): void {

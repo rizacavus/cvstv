@@ -1,5 +1,6 @@
 node_modules/
 dist/
+.tizen-temp/
 *.wgt
 .DS_Store
 Thumbs.db

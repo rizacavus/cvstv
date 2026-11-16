@@ -1,10 +1,57 @@
 import Hls from 'hls.js';
+import { getProxyOrigin } from '../services/http';
 import { VideoStream } from '../types';
+
+interface AvPlayApi {
+  open(url: string): void;
+  close(): void;
+  prepareAsync(onSuccess: () => void, onError?: (err: unknown) => void): void;
+  setDisplayRect(x: number, y: number, w: number, h: number): void;
+  setDisplayMethod(method: string): void;
+  setStreamingProperty(type: string, param: string): void;
+  setListener(listeners: {
+    onbufferingstart?: () => void;
+    onbufferingcomplete?: () => void;
+    oncurrentplaytime?: (ms: number) => void;
+    onerror?: (err: unknown) => void;
+    onstreamcompleted?: () => void;
+  }): void;
+  play(): void;
+  pause(): void;
+  stop(): void;
+  jumpForward(ms: number): void;
+  jumpBackward(ms: number): void;
+  getState(): string;
+  getCurrentTime(): number;
+  getDuration(): number;
+}
+
+function getAvPlay(): AvPlayApi | null {
+  try {
+    const w = window as unknown as { webapis?: { avplay?: AvPlayApi } };
+    return w.webapis?.avplay || null;
+  } catch {
+    return null;
+  }
+}
+
+function formatTime(totalSec: number): string {
+  if (!isFinite(totalSec) || totalSec < 0) return '00:00';
+  const s = Math.floor(totalSec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+  return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
+}
 
 export class VideoPlayer {
   private container: HTMLElement;
   private hls: Hls | null = null;
   private videoEl: HTMLVideoElement | null = null;
+  private usingAvPlay = false;
+  private osdTimer: number | null = null;
+  private currentTitle = '';
   private onClose: () => void;
 
   constructor(container: HTMLElement, onClose: () => void) {
@@ -15,74 +62,186 @@ export class VideoPlayer {
 
   public play(title: string, stream: VideoStream, referer?: string): void {
     this.destroyMedia();
+    this.currentTitle = title;
     this.container.classList.remove('hidden');
+    window.addEventListener('keydown', this.handleKeyDown);
 
     if (stream.type === 'iframe') {
+      const proxyOrigin = getProxyOrigin();
       const iframeSrc =
-        import.meta.env.DEV && referer
-          ? `/__proxy?url=${encodeURIComponent(stream.url)}&referer=${encodeURIComponent(referer)}&base=1`
+        proxyOrigin !== null && referer
+          ? `${proxyOrigin}/__proxy?url=${encodeURIComponent(stream.url)}&referer=${encodeURIComponent(referer)}&base=1`
           : stream.url;
       this.container.innerHTML = `
         <div class="player-wrapper">
-          <div class="player-header">
-            <span class="player-title">${this.escapeHtml(title)}</span>
-            <button class="btn-secondary" data-focusable="true" id="player-close-btn">Geri (Return)</button>
-          </div>
           <iframe class="player-iframe" src="${this.escapeHtml(iframeSrc)}" allowfullscreen allow="autoplay; fullscreen"></iframe>
-        </div>
-      `;
-    } else {
-      const tracksHtml = (stream.subtitles || [])
-        .map((sub, idx) => {
-          const subUrl = import.meta.env.DEV
-            ? `/__hls?url=${encodeURIComponent(sub.url)}`
-            : sub.url;
-          return `<track kind="subtitles" src="${this.escapeHtml(subUrl)}" label="${this.escapeHtml(sub.label)}" ${idx === 0 ? 'default' : ''} />`;
-        })
-        .join('');
-
-      this.container.innerHTML = `
-        <div class="player-wrapper">
-          <div class="player-header">
-            <span class="player-title">${this.escapeHtml(title)}</span>
-            <div class="player-controls-hint">OK: Oynat/Duraklat • Sol/Sağ: ±10sn • Geri: Çıkış</div>
-            <button class="btn-secondary" data-focusable="true" id="player-close-btn">Geri (Return)</button>
+          <div class="player-osd" id="player-osd">
+            <span class="player-osd-title">${this.escapeHtml(title)}</span>
+            <span class="player-osd-status" id="player-osd-status">Geri: Çıkış</span>
           </div>
-          <video id="tv-video" class="player-video" crossorigin="anonymous" controls autoplay playsinline>
-            ${tracksHtml}
-          </video>
         </div>
       `;
-
-      const video = this.container.querySelector('#tv-video') as HTMLVideoElement;
-      this.videoEl = video;
-
-      const streamUrl =
-        import.meta.env.DEV && stream.type === 'hls'
-          ? `/__hls?url=${encodeURIComponent(stream.url)}&referer=${encodeURIComponent('https://rapidvid.org/')}`
-          : stream.url;
-
-      if (stream.type === 'hls' && Hls.isSupported()) {
-        this.hls = new Hls({
-          enableWorker: true,
-          lowLatencyMode: false,
-        });
-        this.hls.loadSource(streamUrl);
-        this.hls.attachMedia(video);
-        this.hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          video.play().catch(() => {});
-        });
-      } else {
-        video.src = streamUrl;
-        video.play().catch(() => {});
-      }
+      this.showOsd('Yükleniyor...');
+      return;
     }
 
-    const closeBtn = this.container.querySelector('#player-close-btn') as HTMLButtonElement | null;
-    closeBtn?.addEventListener('click', () => this.close());
-    closeBtn?.focus();
+    const resolvedStream = this.withProxyIfNeeded(stream, referer);
+    const avplay = !import.meta.env.DEV ? getAvPlay() : null;
+    if (avplay && resolvedStream.type === 'hls') {
+      this.playWithAvPlay(avplay, title, resolvedStream, referer);
+      return;
+    }
 
-    window.addEventListener('keydown', this.handleKeyDown);
+    this.playWithHtml5(title, resolvedStream);
+  }
+
+  private withProxyIfNeeded(stream: VideoStream, referer?: string): VideoStream {
+    const proxyOrigin = getProxyOrigin();
+    if (proxyOrigin === null || stream.type !== 'hls') {
+      return stream;
+    }
+    const needsProxy =
+      import.meta.env.DEV ||
+      stream.url.includes('rapidvid') ||
+      stream.url.includes('imgcdn');
+    if (!needsProxy) {
+      return stream;
+    }
+    const ref = stream.url.includes('rapidvid') ? 'https://rapidvid.org/' : referer || '';
+    const refParam = ref ? `&referer=${encodeURIComponent(ref)}` : '';
+    return {
+      ...stream,
+      url: `${proxyOrigin}/__hls?url=${encodeURIComponent(stream.url)}${refParam}`,
+      subtitles: (stream.subtitles || []).map((sub) => ({
+        ...sub,
+        url: `${proxyOrigin}/__hls?url=${encodeURIComponent(sub.url)}`,
+      })),
+    };
+  }
+
+  private playWithAvPlay(
+    avplay: AvPlayApi,
+    title: string,
+    stream: VideoStream,
+    referer?: string
+  ): void {
+    this.usingAvPlay = true;
+    document.body.classList.add('avplay-active');
+
+    this.container.innerHTML = `
+      <div class="player-wrapper">
+        <object id="av-player" type="application/avplayer" class="avplayer-object"></object>
+        <div class="player-osd" id="player-osd">
+          <span class="player-osd-title">${this.escapeHtml(title)}</span>
+          <span class="player-osd-status" id="player-osd-status">Hazırlanıyor...</span>
+        </div>
+      </div>
+    `;
+    this.showOsd('Bağlanıyor...', 4000);
+
+    try {
+      avplay.open(stream.url);
+      avplay.setDisplayRect(0, 0, 1920, 1080);
+      avplay.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX');
+
+      try {
+        avplay.setStreamingProperty(
+          'USER_AGENT',
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        );
+        const ref = stream.url.includes('rapidvid') ? 'https://rapidvid.org/' : referer;
+        if (ref) {
+          avplay.setStreamingProperty('HTTP_HEADER', `Referer: ${ref}\r\n`);
+        }
+      } catch {
+        // Some firmware builds reject optional streaming properties
+      }
+
+      avplay.setListener({
+        onbufferingstart: () => {
+          this.showOsd('Tamponlanıyor...', 3000);
+        },
+        onbufferingcomplete: () => {
+          this.showOsd('Oynatılıyor', 1500);
+        },
+        onerror: (err) => {
+          // Fall back to HTML5/HLS.js if AVPlay fails (e.g. unsupported container/codec)
+          this.stopAvPlayOnly();
+          this.showOsd(`AVPlay hatası (${String(err)}), HTML5 deneniyor...`, 3000);
+          this.playWithHtml5(title, stream);
+        },
+        onstreamcompleted: () => {
+          this.close();
+        },
+      });
+
+      avplay.prepareAsync(
+        () => {
+          if (!this.usingAvPlay) return;
+          avplay.play();
+          this.showOsd('Oynatılıyor', 1500);
+        },
+        () => {
+          this.stopAvPlayOnly();
+          this.playWithHtml5(title, stream);
+        }
+      );
+    } catch {
+      this.stopAvPlayOnly();
+      this.playWithHtml5(title, stream);
+    }
+  }
+
+  private playWithHtml5(title: string, stream: VideoStream): void {
+    this.usingAvPlay = false;
+    document.body.classList.remove('avplay-active');
+
+    const tracksHtml = (stream.subtitles || [])
+      .map(
+        (sub, idx) =>
+          `<track kind="subtitles" src="${this.escapeHtml(sub.url)}" label="${this.escapeHtml(sub.label)}" ${idx === 0 ? 'default' : ''} />`
+      )
+      .join('');
+
+    this.container.innerHTML = `
+      <div class="player-wrapper">
+        <video id="tv-video" class="player-video" autoplay playsinline>
+          ${tracksHtml}
+        </video>
+        <div class="player-osd" id="player-osd">
+          <span class="player-osd-title">${this.escapeHtml(title)}</span>
+          <span class="player-osd-status" id="player-osd-status"></span>
+        </div>
+      </div>
+    `;
+
+    const video = this.container.querySelector('#tv-video') as HTMLVideoElement;
+    this.videoEl = video;
+
+    if (stream.type === 'hls' && Hls.isSupported()) {
+      this.hls = new Hls({
+        enableWorker: false,
+        lowLatencyMode: false,
+      });
+      this.hls.loadSource(stream.url);
+      this.hls.attachMedia(video);
+      this.hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        video.play().catch(() => {});
+      });
+      this.hls.on(Hls.Events.ERROR, (_evt, data) => {
+        if (data.fatal) {
+          this.showOsd(`Oynatma hatası: ${data.details || data.type}`, 5000);
+        }
+      });
+    } else {
+      video.src = stream.url;
+      video.play().catch(() => {});
+    }
+
+    video.addEventListener('playing', () => this.showOsd('Oynatılıyor', 1500));
+    video.addEventListener('error', () => {
+      this.showOsd('Video yüklenemedi', 5000);
+    });
   }
 
   public close(): void {
@@ -93,7 +252,26 @@ export class VideoPlayer {
     this.onClose();
   }
 
+  private stopAvPlayOnly(): void {
+    if (this.usingAvPlay) {
+      const avplay = getAvPlay();
+      try {
+        avplay?.stop();
+        avplay?.close();
+      } catch {
+        // Ignore
+      }
+      this.usingAvPlay = false;
+      document.body.classList.remove('avplay-active');
+    }
+  }
+
   private destroyMedia(): void {
+    if (this.osdTimer !== null) {
+      window.clearTimeout(this.osdTimer);
+      this.osdTimer = null;
+    }
+    this.stopAvPlayOnly();
     if (this.hls) {
       this.hls.destroy();
       this.hls = null;
@@ -106,30 +284,97 @@ export class VideoPlayer {
     }
   }
 
+  private showOsd(status: string, durationMs = 2500): void {
+    const osd = this.container.querySelector('#player-osd');
+    const statusEl = this.container.querySelector('#player-osd-status');
+    const titleEl = this.container.querySelector('.player-osd-title');
+    if (titleEl) titleEl.textContent = this.currentTitle;
+    if (statusEl) statusEl.textContent = status;
+    if (osd) osd.classList.add('visible');
+
+    if (this.osdTimer !== null) {
+      window.clearTimeout(this.osdTimer);
+      this.osdTimer = null;
+    }
+    if (durationMs > 0) {
+      this.osdTimer = window.setTimeout(() => {
+        osd?.classList.remove('visible');
+      }, durationMs);
+    }
+  }
+
   private handleKeyDown(e: KeyboardEvent): void {
-    if (e.keyCode === 10009 || e.key === 'Escape') {
+    if (e.keyCode === 10009 || e.key === 'Escape' || e.keyCode === 413) {
       e.preventDefault();
       e.stopPropagation();
       this.close();
       return;
     }
 
+    if (this.usingAvPlay) {
+      const avplay = getAvPlay();
+      if (!avplay) return;
+      const state = avplay.getState();
+
+      // Enter (13), Space (32), MediaPlayPause (10252), MediaPlay (415), MediaPause (19)
+      if (
+        e.key === ' ' ||
+        e.key === 'Enter' ||
+        e.keyCode === 10252 ||
+        e.keyCode === 415 ||
+        e.keyCode === 19
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (state === 'PLAYING' && e.keyCode !== 415) {
+          avplay.pause();
+          this.showOsd(`Duraklatıldı (${formatTime(avplay.getCurrentTime() / 1000)})`, 0);
+        } else {
+          avplay.play();
+          this.showOsd(`Oynatılıyor (${formatTime(avplay.getCurrentTime() / 1000)})`, 2000);
+        }
+      } else if (e.key === 'ArrowRight' || e.keyCode === 417) {
+        e.preventDefault();
+        e.stopPropagation();
+        avplay.jumpForward(10000);
+        this.showOsd(`+10sn (${formatTime(avplay.getCurrentTime() / 1000)})`, 2000);
+      } else if (e.key === 'ArrowLeft' || e.keyCode === 412) {
+        e.preventDefault();
+        e.stopPropagation();
+        avplay.jumpBackward(10000);
+        this.showOsd(`-10sn (${formatTime(avplay.getCurrentTime() / 1000)})`, 2000);
+      }
+      return;
+    }
+
     if (!this.videoEl) return;
 
-    // Media Play/Pause (Space, Enter, Tizen MediaPlayPause 10252)
-    if (e.key === ' ' || e.keyCode === 10252) {
+    if (
+      e.key === ' ' ||
+      e.key === 'Enter' ||
+      e.keyCode === 10252 ||
+      e.keyCode === 415 ||
+      e.keyCode === 19
+    ) {
       e.preventDefault();
-      if (this.videoEl.paused) {
+      e.stopPropagation();
+      if (this.videoEl.paused && e.keyCode !== 19) {
         this.videoEl.play().catch(() => {});
+        this.showOsd(`Oynatılıyor (${formatTime(this.videoEl.currentTime)})`, 2000);
       } else {
         this.videoEl.pause();
+        this.showOsd(`Duraklatıldı (${formatTime(this.videoEl.currentTime)})`, 0);
       }
-    } else if (e.key === 'ArrowRight') {
+    } else if (e.key === 'ArrowRight' || e.keyCode === 417) {
       e.preventDefault();
+      e.stopPropagation();
       this.videoEl.currentTime = Math.min(this.videoEl.duration || Infinity, this.videoEl.currentTime + 10);
-    } else if (e.key === 'ArrowLeft') {
+      this.showOsd(`+10sn (${formatTime(this.videoEl.currentTime)})`, 2000);
+    } else if (e.key === 'ArrowLeft' || e.keyCode === 412) {
       e.preventDefault();
+      e.stopPropagation();
       this.videoEl.currentTime = Math.max(0, this.videoEl.currentTime - 10);
+      this.showOsd(`-10sn (${formatTime(this.videoEl.currentTime)})`, 2000);
     }
   }
 

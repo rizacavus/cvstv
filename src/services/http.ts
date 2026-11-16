@@ -1,7 +1,16 @@
+import { loadProxyUrl } from './storage';
+
+export function getProxyOrigin(): string | null {
+  if (import.meta.env.DEV) return '';
+  const proxy = loadProxyUrl().trim().replace(/\/+$/, '');
+  return proxy ? proxy : null;
+}
+
 export async function fetchText(url: string, referer?: string): Promise<string> {
+  const proxyOrigin = getProxyOrigin();
   let targetUrl = url;
-  if (import.meta.env.DEV) {
-    targetUrl = `/__proxy?url=${encodeURIComponent(url)}`;
+  if (proxyOrigin !== null) {
+    targetUrl = `${proxyOrigin}/__proxy?url=${encodeURIComponent(url)}`;
     if (referer) {
       targetUrl += `&referer=${encodeURIComponent(referer)}`;
     }
