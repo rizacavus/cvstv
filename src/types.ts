@@ -1,0 +1,47 @@
+export interface SourceConfig {
+  id: string;
+  name: string;
+  baseUrl: string;
+  enabled: boolean;
+  description?: string;
+}
+
+export interface MediaItem {
+  id: string;
+  title: string;
+  url: string;
+  poster: string;
+  year?: string;
+  quality?: string;
+  rating?: string;
+}
+
+export interface SubtitleTrack {
+  label: string;
+  url: string;
+}
+
+export interface VideoStream {
+  label: string;
+  url: string;
+  type: 'hls' | 'mp4' | 'iframe';
+  subtitles?: SubtitleTrack[];
+}
+
+export interface MediaDetail {
+  id: string;
+  title: string;
+  poster: string;
+  description: string;
+  year?: string;
+  rating?: string;
+  genres?: string[];
+  streams: VideoStream[];
+}
+
+export interface SourceAdapter {
+  id: string;
+  fetchHome(baseUrl: string, page?: number): Promise<MediaItem[]>;
+  search(baseUrl: string, query: string): Promise<MediaItem[]>;
+  fetchDetail(baseUrl: string, item: MediaItem): Promise<MediaDetail>;
+}
