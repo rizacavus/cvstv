@@ -94,40 +94,69 @@ async function resolveRapidvidStreams(
   }
 }
 
+function cleanTitle(raw: string): string {
+  return raw.replace(/\s+izle\s*$/i, '').trim();
+}
+
+function pickImageUrl(imgEl: HTMLImageElement | null, baseUrl: string, preferHighRes = false): string {
+  if (!imgEl) return '';
+  const srcset = imgEl.getAttribute('data-srcset') || '';
+  const candidates = srcset
+    .split(',')
+    .map((part) => part.trim().split(' ')[0])
+    .filter((u) => Boolean(u) && !u.startsWith('data:'));
+  if (preferHighRes && candidates.length > 1) {
+    return resolveUrl(baseUrl, candidates[candidates.length - 1]);
+  }
+  const dataSrc = imgEl.getAttribute('data-src') || imgEl.getAttribute('data-lazy-src') || '';
+  if (dataSrc && !dataSrc.startsWith('data:')) {
+    return resolveUrl(baseUrl, dataSrc);
+  }
+  if (candidates.length > 0) {
+    return resolveUrl(baseUrl, candidates[0]);
+  }
+  const src = imgEl.getAttribute('src') || '';
+  if (src && !src.startsWith('data:')) {
+    return resolveUrl(baseUrl, src);
+  }
+  return '';
+}
+
 function extractItemsFromDoc(doc: Document, baseUrl: string): MediaItem[] {
-  const cards = Array.from(doc.querySelectorAll('li.film, article.film, .movie-item, .poster'));
+  const cards = Array.from(doc.querySelectorAll('li.film, article.film, .movie-item'));
   const items: MediaItem[] = [];
+  const seen = new Set<string>();
 
   cards.forEach((card, index) => {
     const linkEl = card.querySelector('a[href]') as HTMLAnchorElement | null;
-    const titleEl = card.querySelector('.film-title, .title, .tt, h2, h3, img') as HTMLElement | null;
+    const filmTitleEl = card.querySelector('.film-title') as HTMLElement | null;
+    const subTitleEl = card.querySelector('.kt') as HTMLElement | null;
+    const fallbackTitleEl = card.querySelector('.title, .tt, h2, h3, img') as HTMLElement | null;
     const imgEl = card.querySelector('img') as HTMLImageElement | null;
-    const qualityEl = card.querySelector('.kalite, .quality, .hd') as HTMLElement | null;
+    const qualityEl = card.querySelector('.uhd, .kalite, .quality, .hd') as HTMLElement | null;
     const ratingEl = card.querySelector('.imdb, .rating') as HTMLElement | null;
-    const yearEl = card.querySelector('.yil, .year') as HTMLElement | null;
+    const yearEl = card.querySelector('.film-yil, .yil, .year') as HTMLElement | null;
 
     const href = linkEl?.getAttribute('href') || '';
-    if (!href) return;
+    if (!href || seen.has(href)) return;
+    seen.add(href);
 
-    const title =
-      titleEl?.getAttribute('alt') ||
-      titleEl?.textContent?.trim() ||
-      linkEl?.getAttribute('title') ||
-      `Film ${index + 1}`;
-
-    const srcsetFirst = (imgEl?.getAttribute('data-srcset') || '').split(',')[0]?.trim().split(' ')[0] || '';
-    const posterRaw =
-      imgEl?.getAttribute('data-src') ||
-      imgEl?.getAttribute('data-lazy-src') ||
-      srcsetFirst ||
-      imgEl?.getAttribute('src') ||
-      '';
+    const primary = filmTitleEl?.textContent?.trim();
+    const secondary = subTitleEl?.textContent?.trim();
+    const combinedTitle = primary
+      ? secondary && secondary.toLowerCase() !== primary.toLowerCase()
+        ? `${primary} - ${secondary}`
+        : primary
+      : fallbackTitleEl?.textContent?.trim() ||
+        fallbackTitleEl?.getAttribute('alt') ||
+        linkEl?.getAttribute('title') ||
+        `Film ${index + 1}`;
 
     items.push({
       id: href,
-      title,
+      title: cleanTitle(combinedTitle),
       url: resolveUrl(baseUrl, href),
-      poster: resolveUrl(baseUrl, posterRaw),
+      poster: pickImageUrl(imgEl, baseUrl),
       quality: qualityEl?.textContent?.trim(),
       rating: ratingEl?.textContent?.trim(),
       year: yearEl?.textContent?.trim(),
@@ -182,6 +211,38 @@ function extractScxRawEntries(html: string, baseUrl: string): { label: string; u
   return entries;
 }
 
+interface MovieJsonLd {
+  description?: string;
+  duration?: string;
+  contentRating?: string;
+  dateCreated?: string;
+}
+
+function extractJsonLdMovie(doc: Document): MovieJsonLd | null {
+  const scripts = Array.from(doc.querySelectorAll('script[type="application/ld+json"]'));
+  for (const script of scripts) {
+    try {
+      const parsed = JSON.parse(script.textContent || '{}');
+      if (parsed['@type'] === 'Movie') {
+        return parsed as MovieJsonLd;
+      }
+    } catch {
+      // Ignore invalid JSON-LD
+    }
+  }
+  return null;
+}
+
+function formatIsoDuration(iso?: string): string | undefined {
+  if (!iso) return undefined;
+  const m = iso.match(/PT(?:(\d+)H)?(?:(\d+)M)?/i);
+  if (!m) return undefined;
+  const hours = m[1] ? Number(m[1]) : 0;
+  const mins = m[2] ? Number(m[2]) : 0;
+  const total = hours * 60 + mins;
+  return total > 0 ? `${total} dk` : undefined;
+}
+
 export const fullhdFilmizleseneAdapter: SourceAdapter = {
   id: 'fullhdfilmizlesene',
   async fetchHome(baseUrl: string, page = 1): Promise<MediaItem[]> {
@@ -200,9 +261,63 @@ export const fullhdFilmizleseneAdapter: SourceAdapter = {
   async fetchDetail(baseUrl: string, item: MediaItem): Promise<MediaDetail> {
     const html = await fetchText(item.url);
     const doc = parseHtml(html);
+    const ldMovie = extractJsonLdMovie(doc);
 
-    const descEl = doc.querySelector('.film-ozet, .ozet, .description, [itemprop="description"]');
-    const description = descEl?.textContent?.trim() || 'Açıklama bulunamadı.';
+    const h1Title = doc.querySelector('.izle-titles h1')?.textContent?.trim();
+    const h2Title = doc.querySelector('.izle-titles h2')?.textContent?.trim();
+    const detailTitle = h1Title
+      ? h2Title && h2Title.toLowerCase() !== h1Title.toLowerCase()
+        ? `${h1Title} - ${h2Title}`
+        : h1Title
+      : cleanTitle(item.title);
+
+    const descEl = doc.querySelector('.ozet-ic, .film-ozet, .ozet, .description, [itemprop="description"]');
+    const description =
+      descEl?.textContent?.trim() ||
+      ldMovie?.description?.trim() ||
+      'Açıklama bulunamadı.';
+
+    const imdbEl = doc.querySelector('.imdb-ic span, .imdb-ic, .imdb');
+    const ratingRaw = imdbEl?.textContent?.replace(/imdb/gi, '').trim();
+    const rating = ratingRaw || item.rating;
+
+    const durationEl = doc.querySelector('.detay-sol .sure, .sure');
+    const duration = durationEl?.textContent?.trim() || formatIsoDuration(ldMovie?.duration);
+
+    const qualityEl = doc.querySelector('.detay-sol .uhd, .detay-sol .hd');
+    const quality = qualityEl?.textContent?.trim() || item.quality;
+
+    const detailPosterEl = doc.querySelector('.detay-sol img.ic-afis') as HTMLImageElement | null;
+    const ogPoster = doc.querySelector('meta[property="og:image"]')?.getAttribute('content') || '';
+    const poster =
+      pickImageUrl(detailPosterEl, baseUrl, true) ||
+      (ogPoster ? resolveUrl(baseUrl, ogPoster) : '') ||
+      item.poster;
+
+    let director: string | undefined;
+    let cast: string | undefined;
+    let genres: string[] | undefined;
+    let category: string | undefined;
+    let language: string | undefined;
+    let ageRating: string | undefined = ldMovie?.contentRating;
+    let year = item.year;
+
+    const infoRows = Array.from(doc.querySelectorAll('.film-info li'));
+    infoRows.forEach((row) => {
+      const label = row.querySelector('.dt')?.textContent?.trim().toLowerCase() || '';
+      const val = row.querySelector('.dd')?.textContent?.replace(/\s+/g, ' ').trim() || '';
+      if (!val) return;
+      if (label.includes('yönetmen')) director = val;
+      else if (label.includes('oyuncu')) cast = val;
+      else if (label.includes('tür')) genres = val.split(',').map((g) => g.trim()).filter(Boolean);
+      else if (label.includes('kategori')) category = val;
+      else if (label.includes('dil')) language = val;
+      else if (label.includes('yaş') || label.includes('sınır')) ageRating = val;
+      else if (label.includes('yapım') && !year) {
+        const yMatch = val.match(/\b(19|20)\d{2}\b/);
+        if (yMatch) year = yMatch[0];
+      }
+    });
 
     const streams: VideoStream[] = [];
     const scxEntries = extractScxRawEntries(html, baseUrl);
@@ -250,11 +365,19 @@ export const fullhdFilmizleseneAdapter: SourceAdapter = {
 
     return {
       id: item.id,
-      title: item.title,
-      poster: item.poster,
+      title: cleanTitle(detailTitle),
+      poster,
       description,
-      year: item.year,
-      rating: item.rating,
+      year,
+      rating,
+      duration,
+      ageRating,
+      quality,
+      category,
+      genres,
+      director,
+      cast,
+      language,
       streams,
     };
   },

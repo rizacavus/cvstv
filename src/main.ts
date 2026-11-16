@@ -18,6 +18,7 @@ class CvsTvApp {
   private items: MediaItem[] = [];
   private isLoading = false;
   private errorMsg = '';
+  private lastFocusedCard: HTMLElement | null = null;
 
   private navigator: SpatialNavigator;
   private player!: VideoPlayer;
@@ -55,7 +56,17 @@ class CvsTvApp {
 
     const playerEl = document.querySelector<HTMLElement>('#player-overlay')!;
     this.player = new VideoPlayer(playerEl, () => {
-      this.navigator.focusFirst(document.querySelector('#detail-modal:not(.hidden)') || document);
+      const openModal = document.querySelector('#detail-modal:not(.hidden)');
+      if (openModal) {
+        const firstStream = openModal.querySelector<HTMLElement>('.stream-btn');
+        if (firstStream) {
+          firstStream.focus();
+          return;
+        }
+        this.navigator.focusFirst(openModal);
+      } else {
+        this.navigator.focusFirst(document);
+      }
     });
 
     this.bindEvents();
@@ -191,22 +202,23 @@ class CvsTvApp {
     gridEl.innerHTML = this.items
       .map(
         (item, idx) => `
-        <button class="media-card" data-index="${idx}" data-focusable="true">
+        <div role="button" tabindex="0" class="media-card" data-index="${idx}" data-focusable="true">
           <div class="media-poster-wrap">
-            <img class="media-poster" src="${item.poster}" alt="${item.title}" loading="lazy" />
+            <img class="media-poster" src="${item.poster}" alt="${item.title}" />
             ${item.quality ? `<span class="media-badge">${item.quality}</span>` : ''}
           </div>
           <div class="media-info">
             <div class="media-title">${item.title}</div>
             <div class="media-meta">${[item.year, item.rating ? `IMDb ${item.rating}` : ''].filter(Boolean).join(' • ')}</div>
           </div>
-        </button>
+        </div>
       `
       )
       .join('');
 
-    gridEl.querySelectorAll<HTMLButtonElement>('.media-card').forEach((card) => {
+    gridEl.querySelectorAll<HTMLElement>('.media-card').forEach((card) => {
       card.addEventListener('click', () => {
+        this.lastFocusedCard = card;
         const idx = Number(card.dataset.index);
         this.openDetailModal(this.items[idx]);
       });
@@ -229,7 +241,6 @@ class CvsTvApp {
     `;
 
     modal.querySelector('#detail-close-btn')?.addEventListener('click', () => this.closeModals());
-    this.navigator.focusFirst(modal);
 
     const source = this.getActiveSource();
     const adapter = getAdapter(source.id);
@@ -237,6 +248,33 @@ class CvsTvApp {
 
     try {
       const detail = await adapter.fetchDetail(source.baseUrl, item);
+
+      const badges: string[] = [];
+      if (detail.rating) badges.push(`<span class="detail-badge badge-imdb">IMDb ${detail.rating}</span>`);
+      if (detail.year) badges.push(`<span class="detail-badge">${detail.year}</span>`);
+      if (detail.duration) badges.push(`<span class="detail-badge">${detail.duration}</span>`);
+      if (detail.quality) badges.push(`<span class="detail-badge">${detail.quality}</span>`);
+      badges.push(
+        `<span class="detail-badge badge-age">Yaş Sınırı: ${detail.ageRating || 'Belirtilmemiş'}</span>`
+      );
+
+      const metaRows: string[] = [];
+      if (detail.category) {
+        metaRows.push(`<div><strong>Kategori:</strong> ${detail.category}</div>`);
+      }
+      if (detail.genres && detail.genres.length > 0) {
+        metaRows.push(`<div><strong>Tür:</strong> ${detail.genres.join(', ')}</div>`);
+      }
+      if (detail.language) {
+        metaRows.push(`<div><strong>Dil:</strong> ${detail.language}</div>`);
+      }
+      if (detail.director) {
+        metaRows.push(`<div><strong>Yönetmen:</strong> ${detail.director}</div>`);
+      }
+      if (detail.cast) {
+        metaRows.push(`<div><strong>Oyuncular:</strong> ${detail.cast}</div>`);
+      }
+
       const streamsHtml =
         detail.streams.length > 0
           ? detail.streams
@@ -256,7 +294,9 @@ class CvsTvApp {
           <div class="detail-layout">
             <img class="detail-poster" src="${detail.poster}" alt="${detail.title}" />
             <div class="detail-body">
+              ${badges.length > 0 ? `<div class="detail-badges">${badges.join('')}</div>` : ''}
               <div class="detail-desc">${detail.description}</div>
+              ${metaRows.length > 0 ? `<div class="detail-extra">${metaRows.join('')}</div>` : ''}
               <div class="stream-list">${streamsHtml}</div>
             </div>
           </div>
@@ -271,7 +311,12 @@ class CvsTvApp {
         });
       });
 
-      this.navigator.focusFirst(modal);
+      const firstStreamBtn = modal.querySelector<HTMLElement>('.stream-btn');
+      if (firstStreamBtn) {
+        firstStreamBtn.focus();
+      } else {
+        this.navigator.focusFirst(modal);
+      }
     } catch (err) {
       modal.innerHTML = `
         <div class="modal-card">
@@ -358,6 +403,10 @@ class CvsTvApp {
   private closeModals(): void {
     document.querySelector('#detail-modal')?.classList.add('hidden');
     document.querySelector('#settings-modal')?.classList.add('hidden');
+    if (this.lastFocusedCard && document.body.contains(this.lastFocusedCard)) {
+      this.lastFocusedCard.focus();
+      return;
+    }
     this.navigator.focusFirst(document.querySelector('#media-grid') || document);
   }
 

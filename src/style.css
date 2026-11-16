@@ -72,7 +72,7 @@ body.avplay-active .modal-overlay {
   align-items: center;
   -webkit-justify-content: space-between;
   justify-content: space-between;
-  padding: 20px 48px;
+  padding: 14px 48px;
   background-color: #0d1119;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   z-index: 10;
@@ -163,7 +163,7 @@ body.avplay-active .modal-overlay {
   -webkit-flex: 1;
   flex: 1;
   overflow-y: auto;
-  padding: 28px 48px 64px;
+  padding: 16px 48px 36px;
 }
 
 .status-bar {
@@ -173,53 +173,48 @@ body.avplay-active .modal-overlay {
   justify-content: space-between;
   -webkit-align-items: center;
   align-items: center;
-  margin-bottom: 24px;
-  font-size: 20px;
+  margin-bottom: 14px;
+  font-size: 18px;
   color: #94a3b8;
 }
 
-/* Chrome 56 compatible multi-column card grid using Flexbox */
+/* Chrome 56 compatible 6-column card grid using Flexbox (2 rows fit in 1080p) */
 .media-grid {
   display: -webkit-flex;
   display: flex;
   -webkit-flex-wrap: wrap;
   flex-wrap: wrap;
-  margin: -12px;
+  margin: -10px;
 }
 
 .media-card {
-  -webkit-appearance: none;
-  appearance: none;
-  width: calc(20% - 24px);
-  min-width: 220px;
-  margin: 12px;
+  width: calc(16.6666% - 20px);
+  margin: 10px;
   background-color: #1b2230;
-  border-radius: 14px;
+  border-radius: 12px;
   overflow: hidden;
   cursor: pointer;
   display: -webkit-flex;
   display: flex;
   -webkit-flex-direction: column;
   flex-direction: column;
-  border: none;
   text-align: left;
   color: #f1f5f9;
-  vertical-align: top;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
 }
 
 .media-poster-wrap {
   position: relative;
   width: 100%;
-  height: 0;
-  padding-bottom: 145%;
+  height: 315px;
   background-color: #111622;
   overflow: hidden;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
 }
 
 .media-poster {
-  position: absolute;
-  top: 0;
-  left: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -228,32 +223,35 @@ body.avplay-active .modal-overlay {
 
 .media-badge {
   position: absolute;
-  top: 10px;
-  right: 10px;
+  top: 8px;
+  right: 8px;
   background-color: rgba(0, 0, 0, 0.82);
   color: #fbbf24;
-  padding: 4px 10px;
+  padding: 3px 8px;
   border-radius: 6px;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
 }
 
 .media-info {
-  padding: 14px 16px;
+  padding: 10px 12px;
 }
 
 .media-title {
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 600;
-  line-height: 1.3;
-  height: 50px;
+  line-height: 1.25;
+  height: 43px;
   overflow: hidden;
 }
 
 .media-meta {
-  margin-top: 6px;
-  font-size: 16px;
+  margin-top: 5px;
+  font-size: 15px;
   color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Modals */
@@ -281,13 +279,13 @@ body.avplay-active .modal-overlay {
 
 .modal-card {
   background-color: #151a24;
-  border-radius: 18px;
-  padding: 36px;
+  border-radius: 20px;
+  padding: 40px;
   width: 100%;
-  max-width: 960px;
-  max-height: 85vh;
+  max-width: 1520px;
+  max-height: 92vh;
   overflow-y: auto;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .modal-header {
@@ -297,11 +295,11 @@ body.avplay-active .modal-overlay {
   justify-content: space-between;
   -webkit-align-items: center;
   align-items: center;
-  margin-bottom: 24px;
+  margin-bottom: 26px;
 }
 
 .modal-header h2 {
-  font-size: 30px;
+  font-size: 38px;
   margin-right: 16px;
 }
 
@@ -311,13 +309,13 @@ body.avplay-active .modal-overlay {
 }
 
 .detail-poster {
-  width: 260px;
-  height: 380px;
-  border-radius: 12px;
+  width: 340px;
+  height: 500px;
+  border-radius: 14px;
   object-fit: cover;
   -webkit-flex-shrink: 0;
   flex-shrink: 0;
-  margin-right: 32px;
+  margin-right: 36px;
 }
 
 .detail-body {
@@ -329,11 +327,58 @@ body.avplay-active .modal-overlay {
   flex-direction: column;
 }
 
+.detail-badges {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.detail-badge {
+  background-color: #1b2230;
+  color: #e2e8f0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-size: 21px;
+  font-weight: 600;
+  margin-right: 12px;
+  margin-bottom: 10px;
+}
+
+.detail-badge.badge-imdb {
+  background-color: rgba(245, 197, 24, 0.16);
+  color: #f5c518;
+  border-color: rgba(245, 197, 24, 0.45);
+}
+
+.detail-badge.badge-age {
+  background-color: rgba(229, 9, 20, 0.16);
+  color: #fca5a5;
+  border-color: rgba(229, 9, 20, 0.45);
+}
+
 .detail-desc {
-  font-size: 20px;
-  line-height: 1.5;
-  color: #94a3b8;
+  font-size: 24px;
+  line-height: 1.55;
+  color: #cbd5e1;
   margin-bottom: 20px;
+}
+
+.detail-extra {
+  font-size: 22px;
+  line-height: 1.55;
+  color: #94a3b8;
+  margin-bottom: 24px;
+}
+
+.detail-extra div {
+  margin-bottom: 8px;
+}
+
+.detail-extra strong {
+  color: #f1f5f9;
 }
 
 .stream-list {
@@ -344,8 +389,10 @@ body.avplay-active .modal-overlay {
 }
 
 .stream-list .stream-btn {
-  margin-right: 12px;
-  margin-bottom: 12px;
+  margin-right: 14px;
+  margin-bottom: 14px;
+  padding: 16px 28px;
+  font-size: 22px;
 }
 
 /* Settings Form */

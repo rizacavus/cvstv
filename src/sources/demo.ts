@@ -48,6 +48,10 @@ export const demoAdapter: SourceAdapter = {
       description: 'Tizen TV HLS oynatıcı ve kumanda navigasyonunu test etmek için örnek yayın.',
       year: item.year,
       rating: item.rating,
+      duration: '10 dk',
+      ageRating: 'Genel İzleyici',
+      quality: item.quality,
+      category: 'Test Yayınları',
       genres: ['Test', 'Animasyon', 'HLS'],
       streams: [
         {

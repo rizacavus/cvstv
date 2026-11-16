@@ -35,7 +35,14 @@ export interface MediaDetail {
   description: string;
   year?: string;
   rating?: string;
+  duration?: string;
+  ageRating?: string;
+  quality?: string;
+  category?: string;
   genres?: string[];
+  director?: string;
+  cast?: string;
+  language?: string;
   streams: VideoStream[];
 }
 
