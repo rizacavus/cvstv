@@ -1,5 +1,6 @@
 import Hls from 'hls.js';
 import { getProxyOrigin } from '../services/http';
+import { clearWatchProgress, loadWatchProgress, saveWatchProgress } from '../services/storage';
 import { VideoStream } from '../types';
 
 interface AvPlayApi {
@@ -19,6 +20,7 @@ interface AvPlayApi {
   play(): void;
   pause(): void;
   stop(): void;
+  seekTo(ms: number, onSuccess?: () => void, onError?: (err: unknown) => void): void;
   jumpForward(ms: number): void;
   jumpBackward(ms: number): void;
   getState(): string;
@@ -52,15 +54,24 @@ export class VideoPlayer {
   private usingAvPlay = false;
   private osdTimer: number | null = null;
   private osdTickTimer: number | null = null;
+  private progressSaveTimer: number | null = null;
   private currentTitle = '';
+  private currentMediaId = '';
   private currentLabelPrefix = '';
   private avPlayCurrentMs = 0;
+  private resumePositionSec = 0;
+  private resumeApplied = false;
+  private seekHoldStart = 0;
+  private seekLastKeyAt = 0;
+  private seekLastJumpAt = 0;
+  private seekDirection: -1 | 0 | 1 = 0;
   private onClose: () => void;
 
   constructor(container: HTMLElement, onClose: () => void) {
     this.container = container;
     this.onClose = onClose;
     this.handleKeyDown = this.handleKeyDown.bind(this);
+    this.handleKeyUp = this.handleKeyUp.bind(this);
   }
 
   private renderOsdMarkup(title: string): string {
@@ -77,12 +88,21 @@ export class VideoPlayer {
     `;
   }
 
-  public play(title: string, stream: VideoStream, referer?: string): void {
+  public play(title: string, stream: VideoStream, referer?: string, mediaId?: string): void {
     this.destroyMedia();
     this.currentTitle = title;
+    this.currentMediaId = mediaId || '';
+    const saved = this.currentMediaId ? loadWatchProgress(this.currentMediaId) : null;
+    this.resumePositionSec = saved && saved.positionSec >= 10 ? saved.positionSec : 0;
+    this.resumeApplied = false;
     this.avPlayCurrentMs = 0;
     this.container.classList.remove('hidden');
     window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+
+    this.progressSaveTimer = window.setInterval(() => {
+      this.persistProgress();
+    }, 5000);
 
     if (stream.type === 'iframe') {
       const proxyOrigin = getProxyOrigin();
@@ -118,11 +138,16 @@ export class VideoPlayer {
     const needsProxy =
       import.meta.env.DEV ||
       stream.url.includes('rapidvid') ||
-      stream.url.includes('imgcdn');
+      stream.url.includes('imgcdn') ||
+      stream.url.includes('molystream');
     if (!needsProxy) {
       return stream;
     }
-    const ref = stream.url.includes('rapidvid') ? 'https://rapidvid.org/' : referer || '';
+    const ref = stream.url.includes('rapidvid')
+      ? 'https://rapidvid.org/'
+      : stream.url.includes('molystream')
+        ? 'https://dbx.molystream.org/'
+        : referer || '';
     const refParam = ref ? `&referer=${encodeURIComponent(ref)}` : '';
     return {
       ...stream,
@@ -161,7 +186,11 @@ export class VideoPlayer {
           'USER_AGENT',
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
         );
-        const ref = stream.url.includes('rapidvid') ? 'https://rapidvid.org/' : referer;
+        const ref = stream.url.includes('rapidvid')
+          ? 'https://rapidvid.org/'
+          : stream.url.includes('molystream')
+            ? 'https://dbx.molystream.org/'
+            : referer;
         if (ref) {
           avplay.setStreamingProperty('HTTP_HEADER', `Referer: ${ref}\r\n`);
         }
@@ -185,6 +214,9 @@ export class VideoPlayer {
           this.playWithHtml5(title, stream);
         },
         onstreamcompleted: () => {
+          if (this.currentMediaId) {
+            clearWatchProgress(this.currentMediaId);
+          }
           this.close();
         },
       });
@@ -192,6 +224,25 @@ export class VideoPlayer {
       avplay.prepareAsync(
         () => {
           if (!this.usingAvPlay) return;
+          if (this.resumePositionSec > 0 && !this.resumeApplied) {
+            this.resumeApplied = true;
+            try {
+              avplay.seekTo(
+                this.resumePositionSec * 1000,
+                () => {
+                  avplay.play();
+                  this.showOsd(`Kaldığı yerden (${formatTime(this.resumePositionSec)})`, 3500);
+                },
+                () => {
+                  avplay.play();
+                  this.showOsd('Oynatılıyor', 3000);
+                }
+              );
+              return;
+            } catch {
+              // Fallback to normal play
+            }
+          }
           avplay.play();
           this.showOsd('Oynatılıyor', 3000);
         },
@@ -249,8 +300,32 @@ export class VideoPlayer {
       video.play().catch(() => {});
     }
 
-    video.addEventListener('playing', () => this.showOsd('Oynatılıyor', 3000));
-    video.addEventListener('loadedmetadata', () => this.refreshOsdProgress());
+    video.addEventListener('playing', () => {
+      if (this.resumePositionSec > 0 && !this.resumeApplied) {
+        this.resumeApplied = true;
+        if (!isFinite(video.duration) || this.resumePositionSec < video.duration - 10) {
+          video.currentTime = this.resumePositionSec;
+          this.showOsd(`Kaldığı yerden (${formatTime(this.resumePositionSec)})`, 3500);
+          return;
+        }
+      }
+      this.showOsd('Oynatılıyor', 3000);
+    });
+    video.addEventListener('loadedmetadata', () => {
+      if (this.resumePositionSec > 0 && !this.resumeApplied) {
+        this.resumeApplied = true;
+        if (!isFinite(video.duration) || this.resumePositionSec < video.duration - 10) {
+          video.currentTime = this.resumePositionSec;
+          this.showOsd(`Kaldığı yerden (${formatTime(this.resumePositionSec)})`, 3500);
+        }
+      }
+      this.refreshOsdProgress();
+    });
+    video.addEventListener('ended', () => {
+      if (this.currentMediaId) {
+        clearWatchProgress(this.currentMediaId);
+      }
+    });
     video.addEventListener('error', () => {
       this.showOsd('Video yüklenemedi', 5000);
     });
@@ -261,6 +336,7 @@ export class VideoPlayer {
     this.container.classList.add('hidden');
     this.container.innerHTML = '';
     window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
     this.onClose();
   }
 
@@ -278,7 +354,28 @@ export class VideoPlayer {
     }
   }
 
+  private resetSeekHold(): void {
+    this.seekHoldStart = 0;
+    this.seekLastKeyAt = 0;
+    this.seekLastJumpAt = 0;
+    this.seekDirection = 0;
+  }
+
+  private persistProgress(): void {
+    if (!this.currentMediaId || (!this.usingAvPlay && !this.videoEl)) return;
+    const { current, duration } = this.getPlaybackTimes();
+    if (current >= 10) {
+      saveWatchProgress(this.currentMediaId, current, duration);
+    }
+  }
+
   private destroyMedia(): void {
+    this.persistProgress();
+    this.resetSeekHold();
+    if (this.progressSaveTimer !== null) {
+      window.clearInterval(this.progressSaveTimer);
+      this.progressSaveTimer = null;
+    }
     if (this.osdTimer !== null) {
       window.clearTimeout(this.osdTimer);
       this.osdTimer = null;
@@ -373,11 +470,101 @@ export class VideoPlayer {
     }
   }
 
+  private handleKeyUp(e: KeyboardEvent): void {
+    if (
+      e.key === 'ArrowRight' ||
+      e.key === 'ArrowLeft' ||
+      e.keyCode === 417 ||
+      e.keyCode === 412
+    ) {
+      this.resetSeekHold();
+    }
+  }
+
+  private getProgressiveSeekStep(direction: -1 | 1): { seconds: number; label: string } | null {
+    const now = Date.now();
+    const isNewPress =
+      this.seekDirection !== direction ||
+      this.seekHoldStart === 0 ||
+      now - this.seekLastKeyAt > 600;
+
+    this.seekLastKeyAt = now;
+
+    if (isNewPress) {
+      this.seekDirection = direction;
+      this.seekHoldStart = now;
+      this.seekLastJumpAt = now;
+      return { seconds: 10, label: direction > 0 ? '+10sn' : '-10sn' };
+    }
+
+    // Throttle hold repeats so AVPlay/video seeks smoothly every ~500ms
+    if (now - this.seekLastJumpAt < 500) {
+      return null;
+    }
+    this.seekLastJumpAt = now;
+
+    const heldMs = now - this.seekHoldStart;
+    if (heldMs >= 5500) {
+      return { seconds: 600, label: direction > 0 ? '+10dk' : '-10dk' };
+    }
+    if (heldMs >= 3500) {
+      return { seconds: 300, label: direction > 0 ? '+5dk' : '-5dk' };
+    }
+    if (heldMs >= 1800) {
+      return { seconds: 60, label: direction > 0 ? '+1dk' : '-1dk' };
+    }
+    return { seconds: 30, label: direction > 0 ? '+30sn' : '-30sn' };
+  }
+
+  private applySeek(direction: -1 | 1): void {
+    const step = this.getProgressiveSeekStep(direction);
+    if (!step) return;
+
+    if (this.usingAvPlay) {
+      const avplay = getAvPlay();
+      if (!avplay) return;
+      if (direction > 0) {
+        avplay.jumpForward(step.seconds * 1000);
+      } else {
+        avplay.jumpBackward(step.seconds * 1000);
+      }
+      this.showOsd(step.label, 2500);
+      this.persistProgress();
+      return;
+    }
+
+    if (!this.videoEl) return;
+    if (direction > 0) {
+      this.videoEl.currentTime = Math.min(
+        this.videoEl.duration || Infinity,
+        this.videoEl.currentTime + step.seconds
+      );
+    } else {
+      this.videoEl.currentTime = Math.max(0, this.videoEl.currentTime - step.seconds);
+    }
+    this.showOsd(step.label, 2500);
+    this.persistProgress();
+  }
+
   private handleKeyDown(e: KeyboardEvent): void {
     if (e.keyCode === 10009 || e.key === 'Escape' || e.keyCode === 413) {
       e.preventDefault();
       e.stopPropagation();
       this.close();
+      return;
+    }
+
+    if (e.key === 'ArrowRight' || e.keyCode === 417) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.applySeek(1);
+      return;
+    }
+
+    if (e.key === 'ArrowLeft' || e.keyCode === 412) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.applySeek(-1);
       return;
     }
 
@@ -402,16 +589,6 @@ export class VideoPlayer {
           avplay.play();
           this.showOsd('Oynatılıyor', 2500);
         }
-      } else if (e.key === 'ArrowRight' || e.keyCode === 417) {
-        e.preventDefault();
-        e.stopPropagation();
-        avplay.jumpForward(10000);
-        this.showOsd('+10sn', 2500);
-      } else if (e.key === 'ArrowLeft' || e.keyCode === 412) {
-        e.preventDefault();
-        e.stopPropagation();
-        avplay.jumpBackward(10000);
-        this.showOsd('-10sn', 2500);
       } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
         e.stopPropagation();
@@ -438,16 +615,6 @@ export class VideoPlayer {
         this.videoEl.pause();
         this.showOsd('Duraklatıldı', 0);
       }
-    } else if (e.key === 'ArrowRight' || e.keyCode === 417) {
-      e.preventDefault();
-      e.stopPropagation();
-      this.videoEl.currentTime = Math.min(this.videoEl.duration || Infinity, this.videoEl.currentTime + 10);
-      this.showOsd('+10sn', 2500);
-    } else if (e.key === 'ArrowLeft' || e.keyCode === 412) {
-      e.preventDefault();
-      e.stopPropagation();
-      this.videoEl.currentTime = Math.max(0, this.videoEl.currentTime - 10);
-      this.showOsd('-10sn', 2500);
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
       e.stopPropagation();

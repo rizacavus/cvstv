@@ -28,6 +28,16 @@ export interface VideoStream {
   subtitles?: SubtitleTrack[];
 }
 
+export interface EpisodeItem {
+  title: string;
+  url: string;
+}
+
+export interface SeasonGroup {
+  name: string;
+  url: string;
+}
+
 export interface MediaDetail {
   id: string;
   title: string;
@@ -44,6 +54,9 @@ export interface MediaDetail {
   cast?: string;
   language?: string;
   streams: VideoStream[];
+  seasons?: SeasonGroup[];
+  activeSeasonUrl?: string;
+  episodes?: EpisodeItem[];
 }
 
 export interface CategoryItem {
@@ -59,4 +72,6 @@ export interface SourceAdapter {
   fetchCategory?(baseUrl: string, categoryPath: string, page?: number): Promise<MediaItem[]>;
   search(baseUrl: string, query: string): Promise<MediaItem[]>;
   fetchDetail(baseUrl: string, item: MediaItem): Promise<MediaDetail>;
+  fetchSeasonEpisodes?(baseUrl: string, seasonUrl: string): Promise<EpisodeItem[]>;
+  fetchEpisodeStreams?(baseUrl: string, episodeUrl: string): Promise<VideoStream[]>;
 }

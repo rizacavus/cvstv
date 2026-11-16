@@ -1,5 +1,6 @@
 import { SourceAdapter, SourceConfig } from '../types';
 import { demoAdapter } from './demo';
+import { diziboxAdapter } from './dizibox';
 import { fullhdFilmizleseneAdapter } from './fullhdfilmizlesene';
 
 export const DEFAULT_SOURCES: SourceConfig[] = [
@@ -9,6 +10,13 @@ export const DEFAULT_SOURCES: SourceConfig[] = [
     baseUrl: 'https://www.fullhdfilmizlesene.now',
     enabled: true,
     description: 'Ana film kaynağı (adresi ayarlardan güncellenebilir)',
+  },
+  {
+    id: 'dizibox',
+    name: 'DiziBOX',
+    baseUrl: 'https://www.dizibox.live',
+    enabled: true,
+    description: 'Yabancı ve yerli dizi kaynağı (adresi ayarlardan güncellenebilir)',
   },
   {
     id: 'demo',
@@ -21,6 +29,7 @@ export const DEFAULT_SOURCES: SourceConfig[] = [
 
 const ADAPTERS: Record<string, SourceAdapter> = {
   fullhdfilmizlesene: fullhdFilmizleseneAdapter,
+  dizibox: diziboxAdapter,
   demo: demoAdapter,
 };
 

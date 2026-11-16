@@ -1,6 +1,6 @@
 {
   "name": "cvstv",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,10 +11,12 @@
     "tizen:deploy": "npm run build && node scripts/tizen-deploy.cjs"
   },
   "dependencies": {
+    "crypto-js": "^4.2.0",
     "hls.js": "^1.5.17"
   },
   "devDependencies": {
     "@tizentv/webide-common-tizentv": "^1.0.20",
+    "@types/crypto-js": "^4.2.2",
     "@vitejs/plugin-legacy": "^4.1.1",
     "terser": "^5.36.0",
     "typescript": "^5.6.3",

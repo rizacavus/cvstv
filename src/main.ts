@@ -3,6 +3,7 @@ import {
   loadActiveSourceId,
   loadProxyUrl,
   loadSavedSources,
+  loadWatchProgress,
   saveActiveSourceId,
   saveProxyUrl,
   saveSources,
@@ -52,9 +53,11 @@ class CvsTvApp {
           <button id="settings-btn" class="btn-secondary" data-focusable="true">Kaynak Adresleri</button>
         </div>
       </header>
-      <main class="main-content">
+      <div class="sticky-subbar">
         <div class="category-bar" id="category-bar"></div>
         <div class="search-summary hidden" id="search-summary"></div>
+      </div>
+      <main class="main-content">
         <div class="media-grid" id="media-grid"></div>
       </main>
       <div class="modal-overlay hidden" id="detail-modal"></div>
@@ -66,9 +69,11 @@ class CvsTvApp {
     this.player = new VideoPlayer(playerEl, () => {
       const openModal = document.querySelector('#detail-modal:not(.hidden)');
       if (openModal) {
-        const firstStream = openModal.querySelector<HTMLElement>('.stream-btn');
-        if (firstStream) {
-          firstStream.focus();
+        const firstPlayable =
+          openModal.querySelector<HTMLElement>('.stream-btn') ||
+          openModal.querySelector<HTMLElement>('.episode-btn');
+        if (firstPlayable) {
+          firstPlayable.focus();
           return;
         }
         this.navigator.focusFirst(openModal);
@@ -353,6 +358,16 @@ class CvsTvApp {
     try {
       const detail = await adapter.fetchDetail(source.baseUrl, item);
 
+      const savedProgress = loadWatchProgress(detail.id);
+      const formatResume = (sec: number) => {
+        const s = Math.floor(sec);
+        const h = Math.floor(s / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const r = s % 60;
+        const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+        return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+      };
+
       const badges: string[] = [];
       if (detail.rating) badges.push(`<span class="detail-badge badge-imdb">IMDb ${detail.rating}</span>`);
       if (detail.year) badges.push(`<span class="detail-badge">${detail.year}</span>`);
@@ -361,6 +376,11 @@ class CvsTvApp {
       badges.push(
         `<span class="detail-badge badge-age">Yaş Sınırı: ${detail.ageRating || 'Belirtilmemiş'}</span>`
       );
+      if (savedProgress && savedProgress.positionSec >= 10) {
+        badges.push(
+          `<span class="detail-badge badge-resume">Kaldığınız Yer: ${formatResume(savedProgress.positionSec)}</span>`
+        );
+      }
 
       const metaRows: string[] = [];
       if (detail.category) {
@@ -379,6 +399,7 @@ class CvsTvApp {
         metaRows.push(`<div><strong>Oyuncular:</strong> ${detail.cast}</div>`);
       }
 
+      const isSeries = Boolean((detail.seasons && detail.seasons.length > 0) || (detail.episodes && detail.episodes.length > 0));
       const streamsHtml =
         detail.streams.length > 0
           ? detail.streams
@@ -387,7 +408,39 @@ class CvsTvApp {
                   `<button class="btn-primary stream-btn" data-stream-idx="${i}" data-focusable="true">${s.label}</button>`
               )
               .join('')
-          : '<div class="detail-desc">Oynatılabilir video kaynağı bulunamadı.</div>';
+          : isSeries
+            ? ''
+            : '<div class="detail-desc">Oynatılabilir video kaynağı bulunamadı.</div>';
+
+      const seasonsHtml =
+        detail.seasons && detail.seasons.length > 0
+          ? `<div class="season-list" id="season-list">${detail.seasons
+              .map(
+                (s, idx) =>
+                  `<button class="btn-secondary season-btn ${
+                    (detail.activeSeasonUrl ? s.url === detail.activeSeasonUrl : idx === 0) ? 'active' : ''
+                  }" data-season-url="${s.url}" data-focusable="true">${s.name}</button>`
+              )
+              .join('')}</div>`
+          : '';
+
+      const renderEpisodesMarkup = (eps: { title: string; url: string }[]) =>
+        eps.length > 0
+          ? eps
+              .map((ep) => {
+                const epProg = loadWatchProgress(ep.url);
+                const resumeLabel =
+                  epProg && epProg.positionSec >= 10
+                    ? ` (${formatResume(epProg.positionSec)})`
+                    : '';
+                return `<button class="btn-secondary episode-btn" data-ep-url="${ep.url}" data-ep-title="${ep.title}" data-focusable="true">${ep.title}${resumeLabel}</button>`;
+              })
+              .join('')
+          : '<div class="detail-desc">Bu sezonda bölüm bulunamadı.</div>';
+
+      const episodesHtml = isSeries
+        ? `<div class="episode-list" id="episode-list">${renderEpisodesMarkup(detail.episodes || [])}</div><div class="detail-desc hidden" id="episode-status"></div>`
+        : '';
 
       modal.innerHTML = `
         <div class="modal-card">
@@ -401,23 +454,103 @@ class CvsTvApp {
               ${badges.length > 0 ? `<div class="detail-badges">${badges.join('')}</div>` : ''}
               <div class="detail-desc">${detail.description}</div>
               ${metaRows.length > 0 ? `<div class="detail-extra">${metaRows.join('')}</div>` : ''}
-              <div class="stream-list">${streamsHtml}</div>
+              ${seasonsHtml}
+              ${episodesHtml}
+              <div class="stream-list" id="stream-list">${streamsHtml}</div>
             </div>
           </div>
         </div>
       `;
 
       modal.querySelector('#detail-close-btn')?.addEventListener('click', () => this.closeModals());
-      modal.querySelectorAll<HTMLButtonElement>('.stream-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const idx = Number(btn.dataset.streamIdx);
-          this.player.play(detail.title, detail.streams[idx], source.baseUrl);
+
+      const bindEpisodeButtons = () => {
+        modal.querySelectorAll<HTMLButtonElement>('.episode-btn').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            if (!adapter.fetchEpisodeStreams) return;
+            const epUrl = btn.dataset.epUrl!;
+            const epTitle = btn.dataset.epTitle || '';
+            const statusEl = modal.querySelector('#episode-status');
+            const streamListEl = modal.querySelector('#stream-list');
+            if (statusEl) {
+              statusEl.textContent = `${epTitle} kaynakları alınıyor...`;
+              statusEl.classList.remove('hidden');
+            }
+            if (streamListEl) streamListEl.innerHTML = '';
+
+            try {
+              const epStreams = await adapter.fetchEpisodeStreams(source.baseUrl, epUrl);
+              if (statusEl) statusEl.classList.add('hidden');
+              if (epStreams.length === 0) {
+                if (statusEl) {
+                  statusEl.textContent = 'Bu bölüm için oynatılabilir kaynak bulunamadı.';
+                  statusEl.classList.remove('hidden');
+                }
+                return;
+              }
+              if (streamListEl) {
+                streamListEl.innerHTML = epStreams
+                  .map(
+                    (s, i) =>
+                      `<button class="btn-primary stream-btn" data-ep-stream-idx="${i}" data-focusable="true">${epTitle} • ${s.label}</button>`
+                  )
+                  .join('');
+                streamListEl.querySelectorAll<HTMLButtonElement>('.stream-btn').forEach((sBtn) => {
+                  sBtn.addEventListener('click', () => {
+                    const sIdx = Number(sBtn.dataset.epStreamIdx);
+                    this.player.play(`${detail.title} - ${epTitle}`, epStreams[sIdx], epUrl, epUrl);
+                  });
+                });
+              }
+              this.player.play(`${detail.title} - ${epTitle}`, epStreams[0], epUrl, epUrl);
+            } catch (epErr) {
+              if (statusEl) {
+                statusEl.textContent = `Bölüm yüklenemedi: ${(epErr as Error).message}`;
+                statusEl.classList.remove('hidden');
+              }
+            }
+          });
+        });
+      };
+
+      bindEpisodeButtons();
+
+      modal.querySelectorAll<HTMLButtonElement>('.season-btn').forEach((sBtn) => {
+        sBtn.addEventListener('click', async () => {
+          if (!adapter.fetchSeasonEpisodes) return;
+          const sUrl = sBtn.dataset.seasonUrl!;
+          modal.querySelectorAll('.season-btn').forEach((b) => b.classList.remove('active'));
+          sBtn.classList.add('active');
+          const epListEl = modal.querySelector('#episode-list');
+          if (epListEl) epListEl.innerHTML = '<div class="detail-desc">Bölümler yükleniyor...</div>';
+          try {
+            const eps = await adapter.fetchSeasonEpisodes(source.baseUrl, sUrl);
+            if (epListEl) {
+              epListEl.innerHTML = renderEpisodesMarkup(eps);
+              bindEpisodeButtons();
+              const firstEp = epListEl.querySelector<HTMLElement>('.episode-btn');
+              firstEp?.focus();
+            }
+          } catch (sErr) {
+            if (epListEl) {
+              epListEl.innerHTML = `<div class="detail-desc">Sezon yüklenemedi: ${(sErr as Error).message}</div>`;
+            }
+          }
         });
       });
 
-      const firstStreamBtn = modal.querySelector<HTMLElement>('.stream-btn');
-      if (firstStreamBtn) {
-        firstStreamBtn.focus();
+      modal.querySelectorAll<HTMLButtonElement>('.stream-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.dataset.streamIdx);
+          this.player.play(detail.title, detail.streams[idx], source.baseUrl, detail.id);
+        });
+      });
+
+      const firstPlayable =
+        modal.querySelector<HTMLElement>('.stream-btn') ||
+        modal.querySelector<HTMLElement>('.episode-btn');
+      if (firstPlayable) {
+        firstPlayable.focus();
       } else {
         this.navigator.focusFirst(modal);
       }

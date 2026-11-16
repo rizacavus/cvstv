@@ -46,6 +46,7 @@ body.avplay-active #app {
 }
 
 body.avplay-active .topbar,
+body.avplay-active .sticky-subbar,
 body.avplay-active .main-content,
 body.avplay-active .modal-overlay {
   display: none !important;
@@ -61,12 +62,69 @@ body.avplay-active .modal-overlay {
   background-color: #0b0e14;
 }
 
-/* Focus state for TV remote */
+/* Focus state for TV remote - clean background & elevation highlight instead of blue box */
 [data-focusable="true"]:focus {
-  outline: 4px solid #38bdf8;
-  outline-offset: 4px;
-  -webkit-transform: scale(1.03);
-  transform: scale(1.03);
+  outline: none;
+}
+
+.source-tab:focus,
+.category-tab:focus,
+.btn-secondary:focus {
+  background-color: #f1f5f9;
+  color: #0b0e14;
+  border-color: #f1f5f9;
+  box-shadow: 0 6px 20px rgba(255, 255, 255, 0.25);
+  -webkit-transform: scale(1.06);
+  transform: scale(1.06);
+}
+
+.source-tab.active:focus,
+.category-tab.active:focus,
+.season-btn.active:focus,
+.btn-primary:focus {
+  background-color: #ff1e2d;
+  color: #ffffff;
+  border-color: #ffffff;
+  box-shadow: 0 0 0 3px #ffffff, 0 8px 24px rgba(229, 9, 20, 0.55);
+  -webkit-transform: scale(1.06);
+  transform: scale(1.06);
+}
+
+.search-box:focus,
+.search-box:focus-within {
+  background-color: #f1f5f9;
+  border-color: #ffffff;
+  box-shadow: 0 6px 20px rgba(255, 255, 255, 0.28);
+  -webkit-transform: scale(1.04);
+  transform: scale(1.04);
+}
+
+.search-box:focus .search-input,
+.search-box:focus-within .search-input {
+  color: #0b0e14;
+}
+
+.search-box:focus .search-input::-webkit-input-placeholder,
+.search-box:focus-within .search-input::-webkit-input-placeholder {
+  color: #475569;
+}
+
+.media-card:focus {
+  background-color: #2d384d;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.78), 0 0 0 3px #f1f5f9;
+  -webkit-transform: scale(1.05);
+  transform: scale(1.05);
+  position: relative;
+  z-index: 2;
+}
+
+.media-card:focus .media-title {
+  color: #ffffff;
+}
+
+.settings-item input:focus {
+  background-color: #161d2b;
+  border-color: #f1f5f9;
 }
 
 /* Top Bar */
@@ -189,6 +247,16 @@ body.avplay-active .modal-overlay {
   border: 1px solid rgba(255, 255, 255, 0.2);
 }
 
+/* Fixed Subbar (Categories + Search Summary) */
+.sticky-subbar {
+  background-color: #0b0e14;
+  padding: 12px 48px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+  z-index: 9;
+}
+
 /* Main Content */
 .main-content {
   -webkit-flex: 1;
@@ -205,8 +273,7 @@ body.avplay-active .modal-overlay {
   overflow-x: auto;
   overflow-y: hidden;
   white-space: nowrap;
-  padding: 4px 4px 16px;
-  margin-bottom: 6px;
+  padding: 6px 4px;
 }
 
 .category-bar::-webkit-scrollbar {
@@ -234,9 +301,9 @@ body.avplay-active .modal-overlay {
 }
 
 .search-summary {
-  margin-bottom: 12px;
-  font-size: 19px;
-  color: #38bdf8;
+  margin-top: 8px;
+  font-size: 18px;
+  color: #f1f5f9;
   font-weight: 600;
 }
 
@@ -425,6 +492,12 @@ body.avplay-active .modal-overlay {
   border-color: rgba(229, 9, 20, 0.45);
 }
 
+.detail-badge.badge-resume {
+  background-color: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
 .detail-desc {
   font-size: 24px;
   line-height: 1.55;
@@ -459,6 +532,40 @@ body.avplay-active .modal-overlay {
   margin-bottom: 14px;
   padding: 16px 28px;
   font-size: 22px;
+}
+
+.season-list,
+.episode-list {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.season-btn {
+  margin-right: 10px;
+  margin-bottom: 10px;
+  padding: 10px 18px;
+  font-size: 19px;
+}
+
+.season-btn.active {
+  background-color: #e50914;
+  color: #ffffff;
+  border-color: #e50914;
+}
+
+.episode-list {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.episode-btn {
+  margin-right: 10px;
+  margin-bottom: 10px;
+  padding: 10px 18px;
+  font-size: 18px;
 }
 
 /* Settings Form */
