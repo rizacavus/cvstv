@@ -284,8 +284,10 @@ export const diziboxAdapter: SourceAdapter = {
       .filter((entry) => entry.title.toLocaleLowerCase('tr-TR').includes(q))
       .slice(0, 12);
 
-    const enriched = await Promise.all(
-      matches.map(async (entry): Promise<MediaItem> => {
+    // Enrich only the first 4 matches with poster/metadata to avoid saturating TV connections
+    const enrichCount = 4;
+    const enrichedHead = await Promise.all(
+      matches.slice(0, enrichCount).map(async (entry): Promise<MediaItem> => {
         try {
           const detailHtml = await fetchText(entry.url);
           const doc = parseHtml(detailHtml);
@@ -314,7 +316,15 @@ export const diziboxAdapter: SourceAdapter = {
       })
     );
 
-    return enriched;
+    const rest: MediaItem[] = matches.slice(enrichCount).map((entry) => ({
+      id: entry.url,
+      title: entry.title,
+      url: entry.url,
+      poster: '',
+      quality: 'HD',
+    }));
+
+    return [...enrichedHead, ...rest];
   },
   async fetchDetail(baseUrl: string, item: MediaItem): Promise<MediaDetail> {
     const html = await fetchText(item.url);
@@ -401,23 +411,27 @@ export const diziboxAdapter: SourceAdapter = {
 
     const streams = await extractEpisodePageStreams(html, episodeUrl, baseUrl, mainLabel);
 
-    // Also try alternative player options (e.g. Moly+, Odnok) if present
+    // Also try alternative player options (e.g. Moly+, Odnok) concurrently
     const altOptions = options.filter((o) => !o.hasAttribute('selected') && o.value);
-    for (const opt of altOptions) {
-      const altUrl = resolveUrl(baseUrl, opt.value);
-      const altLabel = opt.textContent?.trim() || 'Alternatif';
-      try {
-        const altHtml = await fetchText(altUrl, episodeUrl);
-        const altStreams = await extractEpisodePageStreams(altHtml, altUrl, baseUrl, altLabel);
-        altStreams.forEach((s) => {
-          if (!streams.some((existing) => existing.url === s.url)) {
-            streams.push(s);
-          }
-        });
-      } catch {
-        // Ignore optional alternative source failure
-      }
-    }
+    const altResults = await Promise.all(
+      altOptions.map(async (opt): Promise<VideoStream[]> => {
+        const altUrl = resolveUrl(baseUrl, opt.value);
+        const altLabel = opt.textContent?.trim() || 'Alternatif';
+        try {
+          const altHtml = await fetchText(altUrl);
+          return await extractEpisodePageStreams(altHtml, altUrl, baseUrl, altLabel);
+        } catch {
+          return [];
+        }
+      })
+    );
+    altResults.forEach((altStreams) => {
+      altStreams.forEach((s) => {
+        if (!streams.some((existing) => existing.url === s.url)) {
+          streams.push(s);
+        }
+      });
+    });
 
     return streams;
   },

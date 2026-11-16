@@ -403,22 +403,26 @@ export const fullhdFilmizleseneAdapter: SourceAdapter = {
 
     const streams: VideoStream[] = [];
     const scxEntries = extractScxRawEntries(html, baseUrl);
+    const scxReferer = `${baseUrl.replace(/\/+$/, '')}/`;
 
-    for (const entry of scxEntries) {
-      if (entry.url.includes('rapidvid')) {
-        const resolved = await resolveRapidvidStreams(entry.url, `${baseUrl.replace(/\/+$/, '')}/`, entry.label);
-        if (resolved.length > 0) {
-          streams.push(...resolved);
+    const resolvedGroups = await Promise.all(
+      scxEntries.map(async (entry): Promise<VideoStream[]> => {
+        if (entry.url.includes('rapidvid')) {
+          return resolveRapidvidStreams(entry.url, scxReferer, entry.label);
         }
-        continue;
-      }
-      const isHls = entry.url.includes('.m3u8');
-      streams.push({
-        label: entry.label,
-        url: entry.url,
-        type: isHls ? 'hls' : 'iframe',
-      });
-    }
+        const isHls = entry.url.includes('.m3u8');
+        return [
+          {
+            label: entry.label,
+            url: entry.url,
+            type: isHls ? 'hls' : 'iframe',
+          },
+        ];
+      })
+    );
+    resolvedGroups.forEach((group) => {
+      streams.push(...group);
+    });
 
     const iframes = Array.from(doc.querySelectorAll('iframe[src], iframe[data-src]'));
     iframes.forEach((iframe, idx) => {

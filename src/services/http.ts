@@ -6,7 +6,7 @@ export function getProxyOrigin(): string | null {
   return proxy ? proxy : null;
 }
 
-function fetchWithTimeout(input: string, init: RequestInit, timeoutMs = 15000): Promise<Response> {
+function fetchWithTimeout(input: string, init: RequestInit, timeoutMs = 30000): Promise<Response> {
   return new Promise((resolve, reject) => {
     let settled = false;
     const timer = window.setTimeout(() => {
@@ -49,22 +49,36 @@ async function doGetText(targetUrl: string): Promise<string> {
 
 export async function fetchText(url: string, referer?: string): Promise<string> {
   const proxyOrigin = getProxyOrigin();
-  if (proxyOrigin !== null) {
+  const buildProxyUrl = () => {
     let targetUrl = `${proxyOrigin}/__proxy?url=${encodeURIComponent(url)}`;
     if (referer) {
       targetUrl += `&referer=${encodeURIComponent(referer)}`;
     }
+    return targetUrl;
+  };
+
+  if (import.meta.env.DEV && proxyOrigin !== null) {
+    return doGetText(buildProxyUrl());
+  }
+
+  // On TV: direct fetch for regular pages (faster + avoids cloud geo/404 blocks);
+  // use proxy first only when a Referer header is explicitly required.
+  if (proxyOrigin !== null && referer) {
     try {
-      return await doGetText(targetUrl);
-    } catch (proxyErr) {
-      if (!import.meta.env.DEV) {
-        return doGetText(url);
-      }
-      throw proxyErr;
+      return await doGetText(buildProxyUrl());
+    } catch {
+      return doGetText(url);
     }
   }
 
-  return doGetText(url);
+  try {
+    return await doGetText(url);
+  } catch (directErr) {
+    if (proxyOrigin !== null && !url.includes('dizibox')) {
+      return doGetText(buildProxyUrl());
+    }
+    throw directErr;
+  }
 }
 
 export function parseHtml(html: string): Document {

@@ -3,10 +3,19 @@ import { MediaItem, SourceConfig } from '../types';
 const STORAGE_KEYS = {
   SOURCES: 'cvstv_sources_v1',
   ACTIVE_SOURCE: 'cvstv_active_source_v1',
-  PROXY_URL: 'cvstv_proxy_url_v2',
+  PROXY_URL: 'cvstv_proxy_url_v3',
   WATCH_PROGRESS: 'cvstv_watch_progress_v1',
   WATCH_HISTORY: 'cvstv_watch_history_v1',
+  TRACK_PREFS: 'cvstv_track_prefs_v1',
 };
+
+export interface TrackPreference {
+  streamLabel?: string;
+  audioLabel?: string;
+  audioTrackIndex?: number;
+  subtitleLabel?: string;
+  updatedAt?: number;
+}
 
 export interface WatchProgressEntry {
   positionSec: number;
@@ -21,6 +30,7 @@ export interface WatchHistoryEntry {
   episodeTitle?: string;
   episodeUrl?: string;
   seasonUrl?: string;
+  trackPref?: TrackPreference;
   positionSec: number;
   durationSec: number;
   updatedAt: number;
@@ -29,7 +39,9 @@ export interface WatchHistoryEntry {
 export function normalizeMediaKey(mediaId: string): string {
   try {
     if (mediaId.startsWith('http://') || mediaId.startsWith('https://')) {
-      return new URL(mediaId).pathname.replace(/\/+$/, '') || mediaId;
+      const u = new URL(mediaId);
+      const path = u.pathname.replace(/\/+$/, '') || '/';
+      return `${path}${u.hash || ''}` || mediaId;
     }
   } catch {
     // Fallback to raw ID
@@ -170,15 +182,78 @@ export function updateWatchHistoryProgress(
   }
 }
 
-export function clearAllWatchHistory(): void {
+export function removeWatchHistoryEntry(itemIdOrKey: string): void {
+  if (!itemIdOrKey) return;
   try {
-    localStorage.removeItem(STORAGE_KEYS.WATCH_HISTORY);
+    const normalized = normalizeMediaKey(itemIdOrKey);
+    const list = loadWatchHistory().filter(
+      (entry) => entry.key !== itemIdOrKey && entry.key !== normalized
+    );
+    localStorage.setItem(STORAGE_KEYS.WATCH_HISTORY, JSON.stringify(list));
   } catch {
     // Ignore
   }
 }
 
-const DEFAULT_TV_PROXY = '';
+function loadAllTrackPreferences(): Record<string, TrackPreference> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.TRACK_PREFS);
+    return raw ? (JSON.parse(raw) as Record<string, TrackPreference>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function loadTrackPreference(mediaId: string): TrackPreference | null {
+  if (!mediaId) return null;
+  const map = loadAllTrackPreferences();
+  return map[normalizeMediaKey(mediaId)] || null;
+}
+
+export function saveTrackPreference(mediaId: string, pref: TrackPreference): void {
+  if (!mediaId) return;
+  try {
+    const key = normalizeMediaKey(mediaId);
+    const map = loadAllTrackPreferences();
+    map[key] = {
+      ...map[key],
+      ...pref,
+      updatedAt: Date.now(),
+    };
+    const entries = Object.entries(map);
+    if (entries.length > 200) {
+      entries.sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0));
+      const trimmed: Record<string, TrackPreference> = {};
+      for (let i = 0; i < 200; i++) {
+        trimmed[entries[i][0]] = entries[i][1];
+      }
+      localStorage.setItem(STORAGE_KEYS.TRACK_PREFS, JSON.stringify(trimmed));
+    } else {
+      localStorage.setItem(STORAGE_KEYS.TRACK_PREFS, JSON.stringify(map));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function updateWatchHistoryTrackPref(itemId: string, trackPref: TrackPreference): void {
+  if (!itemId) return;
+  try {
+    const key = normalizeMediaKey(itemId);
+    const list = loadWatchHistory();
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].key === key) {
+        list[i].trackPref = { ...list[i].trackPref, ...trackPref, updatedAt: Date.now() };
+        localStorage.setItem(STORAGE_KEYS.WATCH_HISTORY, JSON.stringify(list));
+        break;
+      }
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+const DEFAULT_TV_PROXY = 'https://cvstv-nu.vercel.app';
 
 export function loadSavedSources(defaults: SourceConfig[]): SourceConfig[] {
   try {

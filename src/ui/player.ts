@@ -1,7 +1,18 @@
 import Hls from 'hls.js';
-import { getProxyOrigin } from '../services/http';
-import { clearWatchProgress, loadWatchProgress, saveWatchProgress } from '../services/storage';
-import { VideoStream } from '../types';
+import { fetchText, getProxyOrigin } from '../services/http';
+import {
+  TrackPreference,
+  clearWatchProgress,
+  loadWatchProgress,
+  saveWatchProgress,
+} from '../services/storage';
+import { SubtitleTrack, VideoStream } from '../types';
+
+interface AvPlayTrackInfo {
+  type?: string;
+  index?: number;
+  extra_info?: string;
+}
 
 interface AvPlayApi {
   open(url: string): void;
@@ -26,6 +37,68 @@ interface AvPlayApi {
   getState(): string;
   getCurrentTime(): number;
   getDuration(): number;
+  getTotalTrackInfo?: () => AvPlayTrackInfo[];
+  setSelectTrack?: (trackType: string, trackIndex: number) => void;
+}
+
+interface SubtitleCue {
+  start: number;
+  end: number;
+  text: string;
+}
+
+function parseTimestampSec(raw: string): number {
+  const clean = raw.trim().replace(',', '.').split(' ')[0];
+  const parts = clean.split(':');
+  if (parts.length === 3) {
+    return Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+  }
+  if (parts.length === 2) {
+    return Number(parts[0]) * 60 + Number(parts[1]);
+  }
+  return Number(clean) || 0;
+}
+
+function parseSubtitleCues(raw: string): SubtitleCue[] {
+  const cleaned = raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const blocks = cleaned.split(/\n\s*\n/);
+  const cues: SubtitleCue[] = [];
+  for (let i = 0; i < blocks.length; i++) {
+    const lines = blocks[i].split('\n').map((l) => l.trim()).filter(Boolean);
+    if (lines.length === 0) continue;
+    let timeLineIdx = -1;
+    for (let j = 0; j < lines.length; j++) {
+      if (lines[j].indexOf('-->') !== -1) {
+        timeLineIdx = j;
+        break;
+      }
+    }
+    if (timeLineIdx === -1) continue;
+    const arrowParts = lines[timeLineIdx].split('-->');
+    if (arrowParts.length < 2) continue;
+    const start = parseTimestampSec(arrowParts[0]);
+    const end = parseTimestampSec(arrowParts[1]);
+    const text = lines
+      .slice(timeLineIdx + 1)
+      .join('\n')
+      .replace(/<[^>]+>/g, '')
+      .trim();
+    if (text && isFinite(start) && isFinite(end) && end > start) {
+      cues.push({ start, end, text });
+    }
+  }
+  cues.sort((a, b) => a.start - b.start);
+  return cues;
+}
+
+function formatLanguageCode(lang?: string): string {
+  const code = (lang || '').toLowerCase().trim();
+  if (code === 'tr' || code === 'tur') return 'Türkçe';
+  if (code === 'en' || code === 'eng') return 'İngilizce';
+  if (code === 'de' || code === 'deu' || code === 'ger') return 'Almanca';
+  if (code === 'fr' || code === 'fra' || code === 'fre') return 'Fransızca';
+  if (code === 'es' || code === 'spa') return 'İspanyolca';
+  return lang || 'Bilinmiyor';
 }
 
 function getAvPlay(): AvPlayApi | null {
@@ -50,8 +123,13 @@ function formatTime(totalSec: number): string {
 export interface PlayOptions {
   referer?: string;
   mediaId?: string;
+  alternatives?: VideoStream[];
+  activeStreamIndex?: number;
+  startPositionSec?: number;
+  initialPreference?: TrackPreference;
   onProgress?: (positionSec: number, durationSec: number) => void;
   onEnded?: () => void;
+  onTrackPreferenceChange?: (pref: TrackPreference) => void;
 }
 
 export class VideoPlayer {
@@ -73,6 +151,17 @@ export class VideoPlayer {
   private seekLastJumpAt = 0;
   private seekDirection: -1 | 0 | 1 = 0;
   private playSessionId = 0;
+  private currentOptions: PlayOptions = {};
+  private alternatives: VideoStream[] = [];
+  private activeAlternativeIndex = 0;
+  private activeAudioLabel = 'Varsayılan';
+  private activeAvPlayAudioPos = 0;
+  private currentAudioTrackIndex: number | undefined;
+  private subtitles: SubtitleTrack[] = [];
+  private activeSubtitleIndex = -1;
+  private activeCues: SubtitleCue[] = [];
+  private subtitleCache = new Map<string, SubtitleCue[]>();
+  private subtitleTickTimer: number | null = null;
   private onClose: () => void;
   private onProgressCallback?: (positionSec: number, durationSec: number) => void;
   private onEndedCallback?: () => void;
@@ -86,6 +175,7 @@ export class VideoPlayer {
 
   private renderOsdMarkup(title: string): string {
     return `
+      <div class="player-subtitle" id="player-subtitle"></div>
       <div class="player-osd" id="player-osd">
         <div class="player-osd-row">
           <span class="player-osd-title">${this.escapeHtml(title)}</span>
@@ -94,6 +184,7 @@ export class VideoPlayer {
         <div class="player-progress-track">
           <div class="player-progress-fill" id="player-progress-fill"></div>
         </div>
+        <div class="player-osd-hints" id="player-osd-hints"></div>
       </div>
     `;
   }
@@ -107,11 +198,53 @@ export class VideoPlayer {
     const sessionId = this.playSessionId;
     this.destroyMedia();
     this.currentTitle = title;
+    this.currentOptions = options;
     this.currentMediaId = options.mediaId || '';
+    this.alternatives = options.alternatives && options.alternatives.length > 0 ? options.alternatives : [stream];
+    this.activeAlternativeIndex =
+      typeof options.activeStreamIndex === 'number' &&
+      options.activeStreamIndex >= 0 &&
+      options.activeStreamIndex < this.alternatives.length
+        ? options.activeStreamIndex
+        : 0;
+    this.activeAudioLabel = stream.label || 'Varsayılan';
+    this.activeAvPlayAudioPos = 0;
+    this.currentAudioTrackIndex = options.initialPreference?.audioTrackIndex;
+    this.subtitles = stream.subtitles || [];
+    this.activeCues = [];
+
+    const isDubStream =
+      stream.label.toLowerCase().includes('dublaj') && !stream.label.toLowerCase().includes('altyaz');
+    const trIdx = this.subtitles.findIndex((s) => /türkçe|turkce|\btr\b/i.test(s.label));
+    const defaultSubIndex = this.subtitles.length > 0 && !isDubStream ? (trIdx >= 0 ? trIdx : 0) : -1;
+
+    const prefSub = options.initialPreference?.subtitleLabel;
+    if (this.subtitles.length > 0 && prefSub) {
+      if (prefSub === 'off') {
+        this.activeSubtitleIndex = -1;
+      } else {
+        const lowerPref = prefSub.toLowerCase();
+        let matchedIdx = this.subtitles.findIndex((s) => s.label.toLowerCase() === lowerPref);
+        if (matchedIdx < 0 && /türkçe|turkce|\btr\b/i.test(prefSub)) {
+          matchedIdx = trIdx;
+        } else if (matchedIdx < 0 && /english|ingilizce|\ben\b/i.test(prefSub)) {
+          matchedIdx = this.subtitles.findIndex((s) => /english|ingilizce|\ben\b/i.test(s.label));
+        }
+        this.activeSubtitleIndex = matchedIdx >= 0 ? matchedIdx : defaultSubIndex;
+      }
+    } else {
+      this.activeSubtitleIndex = defaultSubIndex;
+    }
+
     this.onProgressCallback = options.onProgress;
     this.onEndedCallback = options.onEnded;
     const saved = this.currentMediaId ? loadWatchProgress(this.currentMediaId) : null;
-    this.resumePositionSec = saved && saved.positionSec >= 10 ? saved.positionSec : 0;
+    this.resumePositionSec =
+      options.startPositionSec && options.startPositionSec >= 10
+        ? options.startPositionSec
+        : saved && saved.positionSec >= 10
+          ? saved.positionSec
+          : 0;
     this.resumeApplied = false;
     this.avPlayCurrentMs = 0;
     this.container.classList.remove('hidden');
@@ -121,6 +254,13 @@ export class VideoPlayer {
     this.progressSaveTimer = window.setInterval(() => {
       this.persistProgress();
     }, 5000);
+    this.subtitleTickTimer = window.setInterval(() => {
+      this.refreshSubtitleOverlay();
+    }, 250);
+
+    if (this.activeSubtitleIndex >= 0) {
+      void this.loadSubtitleTrack(this.activeSubtitleIndex, sessionId);
+    }
 
     const referer = options.referer;
     if (stream.type === 'iframe') {
@@ -141,8 +281,9 @@ export class VideoPlayer {
 
     const resolvedStream = this.withProxyIfNeeded(stream, referer);
     const avplay = !import.meta.env.DEV ? getAvPlay() : null;
+    const isDirectHls = resolvedStream.url === stream.url && resolvedStream.type === 'hls';
 
-    if (getProxyOrigin() === null && resolvedStream.type === 'hls') {
+    if (!import.meta.env.DEV && isDirectHls) {
       this.container.innerHTML = `
         <div class="player-wrapper">
           ${this.renderOsdMarkup(title)}
@@ -192,7 +333,7 @@ export class VideoPlayer {
             done = true;
             reject(new Error('timeout'));
           }
-        }, 6000);
+        }, 2000);
         fetch(masterUrl)
           .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
           .then((body) => {
@@ -253,7 +394,10 @@ export class VideoPlayer {
     if (proxyOrigin === null || stream.type !== 'hls') {
       return stream;
     }
-    const needsProxy = import.meta.env.DEV || !stream.url.includes('test-streams.mux.dev');
+    const needsProxy =
+      import.meta.env.DEV ||
+      stream.url.includes('molystream') ||
+      stream.url.includes('rapidvid');
     if (!needsProxy) {
       return stream;
     }
@@ -327,6 +471,7 @@ export class VideoPlayer {
       avplay.prepareAsync(
         () => {
           if (!this.usingAvPlay) return;
+          this.applySavedAvPlayAudioTrack(avplay);
           if (this.resumePositionSec > 0 && !this.resumeApplied) {
             this.resumeApplied = true;
             try {
@@ -364,18 +509,9 @@ export class VideoPlayer {
     this.usingAvPlay = false;
     document.body.classList.remove('avplay-active');
 
-    const tracksHtml = (stream.subtitles || [])
-      .map(
-        (sub, idx) =>
-          `<track kind="subtitles" src="${this.escapeHtml(sub.url)}" label="${this.escapeHtml(sub.label)}" ${idx === 0 ? 'default' : ''} />`
-      )
-      .join('');
-
     this.container.innerHTML = `
       <div class="player-wrapper">
-        <video id="tv-video" class="player-video" autoplay playsinline>
-          ${tracksHtml}
-        </video>
+        <video id="tv-video" class="player-video" autoplay playsinline></video>
         ${this.renderOsdMarkup(title)}
       </div>
     `;
@@ -391,6 +527,7 @@ export class VideoPlayer {
       this.hls.loadSource(stream.url);
       this.hls.attachMedia(video);
       this.hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        this.applySavedHlsAudioTrack();
         video.play().catch(() => {});
       });
       this.hls.on(Hls.Events.ERROR, (_evt, data) => {
@@ -495,6 +632,10 @@ export class VideoPlayer {
       window.clearInterval(this.progressSaveTimer);
       this.progressSaveTimer = null;
     }
+    if (this.subtitleTickTimer !== null) {
+      window.clearInterval(this.subtitleTickTimer);
+      this.subtitleTickTimer = null;
+    }
     if (this.osdTimer !== null) {
       window.clearTimeout(this.osdTimer);
       this.osdTimer = null;
@@ -557,12 +698,295 @@ export class VideoPlayer {
     }
   }
 
+  private async loadSubtitleTrack(index: number, sessionId = this.playSessionId): Promise<void> {
+    if (index < 0 || index >= this.subtitles.length) {
+      this.activeCues = [];
+      this.refreshSubtitleOverlay();
+      return;
+    }
+
+    const track = this.subtitles[index];
+    const cached = this.subtitleCache.get(track.url);
+    if (cached && cached.length > 0) {
+      if (sessionId === this.playSessionId && this.activeSubtitleIndex === index) {
+        this.activeCues = cached;
+        this.refreshSubtitleOverlay();
+      }
+      return;
+    }
+
+    const tryFetchSimple = (url: string, timeoutMs = 20000): Promise<string> =>
+      new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = window.setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            reject(new Error('Altyazı zaman aşımı'));
+          }
+        }, timeoutMs);
+        fetch(url)
+          .then((r) => {
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return r.text();
+          })
+          .then((txt) => {
+            if (!settled) {
+              settled = true;
+              window.clearTimeout(timer);
+              resolve(txt);
+            }
+          })
+          .catch((e) => {
+            if (!settled) {
+              settled = true;
+              window.clearTimeout(timer);
+              reject(e);
+            }
+          });
+      });
+
+    const tryFetchSub = async (): Promise<string> => {
+      if (import.meta.env.DEV) {
+        const proxyOrigin = getProxyOrigin();
+        const url = proxyOrigin !== null ? `${proxyOrigin}/__hls?url=${encodeURIComponent(track.url)}` : track.url;
+        return tryFetchSimple(url);
+      }
+      try {
+        return await tryFetchSimple(track.url);
+      } catch {
+        return fetchText(track.url);
+      }
+    };
+
+    try {
+      let raw = '';
+      try {
+        raw = await tryFetchSub();
+      } catch {
+        raw = await tryFetchSub();
+      }
+      const cues = parseSubtitleCues(raw);
+      if (cues.length > 0) {
+        this.subtitleCache.set(track.url, cues);
+      }
+      if (sessionId === this.playSessionId && this.activeSubtitleIndex === index) {
+        this.activeCues = cues;
+        this.refreshSubtitleOverlay();
+      }
+    } catch {
+      if (sessionId === this.playSessionId && this.activeSubtitleIndex === index) {
+        this.showOsd('Altyazı yüklenemedi', 2500);
+      }
+    }
+  }
+
+  private refreshSubtitleOverlay(): void {
+    const subEl = this.container.querySelector('#player-subtitle');
+    if (!subEl) return;
+    if (this.activeSubtitleIndex < 0 || this.activeCues.length === 0) {
+      subEl.classList.remove('visible');
+      subEl.innerHTML = '';
+      return;
+    }
+
+    const { current } = this.getPlaybackTimes();
+    const activeLines: string[] = [];
+    for (let i = 0; i < this.activeCues.length; i++) {
+      const cue = this.activeCues[i];
+      if (current >= cue.start && current <= cue.end) {
+        activeLines.push(cue.text);
+      }
+    }
+    const activeText = activeLines.join('\n');
+
+    if (activeText) {
+      subEl.innerHTML = `<span class="player-subtitle-box">${this.escapeHtml(activeText)}</span>`;
+      subEl.classList.add('visible');
+    } else {
+      subEl.classList.remove('visible');
+      subEl.innerHTML = '';
+    }
+  }
+
+  private refreshOsdHints(): void {
+    const hintsEl = this.container.querySelector('#player-osd-hints');
+    if (!hintsEl) return;
+    const subLabel =
+      this.activeSubtitleIndex >= 0 && this.subtitles[this.activeSubtitleIndex]
+        ? this.subtitles[this.activeSubtitleIndex].label
+        : this.subtitles.length > 0
+          ? 'Kapalı'
+          : 'Yok';
+    hintsEl.innerHTML = `<span>▲ Dil / Ses: ${this.escapeHtml(this.activeAudioLabel)}</span><span>▼ Altyazı: ${this.escapeHtml(subLabel)}</span>`;
+  }
+
+  private parseAvPlayAudioLabel(extraInfo: string | undefined, pos: number): string {
+    if (extraInfo) {
+      try {
+        const info = JSON.parse(extraInfo) as { language?: string };
+        if (info.language) return formatLanguageCode(info.language);
+      } catch {
+        // Keep default label
+      }
+    }
+    return `Ses ${pos + 1}`;
+  }
+
+  private emitTrackPreference(): void {
+    const cb = this.currentOptions.onTrackPreferenceChange;
+    if (!cb) return;
+    const activeSub =
+      this.activeSubtitleIndex >= 0 && this.subtitles[this.activeSubtitleIndex]
+        ? this.subtitles[this.activeSubtitleIndex].label
+        : 'off';
+    const currentStream = this.alternatives[this.activeAlternativeIndex];
+    cb({
+      streamLabel: currentStream ? currentStream.label : undefined,
+      audioLabel: this.activeAudioLabel,
+      audioTrackIndex: this.currentAudioTrackIndex,
+      subtitleLabel: this.subtitles.length > 0 ? activeSub : undefined,
+    });
+  }
+
+  private applySavedAvPlayAudioTrack(avplay: AvPlayApi): void {
+    const pref = this.currentOptions.initialPreference;
+    if (!pref || !avplay.getTotalTrackInfo || !avplay.setSelectTrack) return;
+    if (pref.audioTrackIndex === undefined && !pref.audioLabel) return;
+    try {
+      const allTracks = avplay.getTotalTrackInfo() || [];
+      const audioTracks = allTracks.filter((t) => t.type === 'AUDIO' && typeof t.index === 'number');
+      if (audioTracks.length <= 1) return;
+
+      let targetPos = -1;
+      if (pref.audioLabel) {
+        const targetLower = pref.audioLabel.toLowerCase();
+        targetPos = audioTracks.findIndex(
+          (t, i) => this.parseAvPlayAudioLabel(t.extra_info, i).toLowerCase() === targetLower
+        );
+      }
+      if (
+        targetPos < 0 &&
+        typeof pref.audioTrackIndex === 'number' &&
+        pref.audioTrackIndex >= 0 &&
+        pref.audioTrackIndex < audioTracks.length
+      ) {
+        targetPos = pref.audioTrackIndex;
+      }
+      if (targetPos >= 0) {
+        this.activeAvPlayAudioPos = targetPos;
+        this.currentAudioTrackIndex = targetPos;
+        avplay.setSelectTrack('AUDIO', audioTracks[targetPos].index!);
+        this.activeAudioLabel = this.parseAvPlayAudioLabel(audioTracks[targetPos].extra_info, targetPos);
+        this.refreshOsdHints();
+      }
+    } catch {
+      // Ignore unsupported track selection
+    }
+  }
+
+  private applySavedHlsAudioTrack(): void {
+    const pref = this.currentOptions.initialPreference;
+    if (!pref || !this.hls || !this.hls.audioTracks || this.hls.audioTracks.length <= 1) return;
+    if (pref.audioTrackIndex === undefined && !pref.audioLabel) return;
+    const tracks = this.hls.audioTracks;
+    let targetIdx = -1;
+    if (pref.audioLabel) {
+      const lower = pref.audioLabel.toLowerCase();
+      targetIdx = tracks.findIndex((t) => {
+        const label = (t.name || formatLanguageCode(t.lang)).toLowerCase();
+        return label === lower;
+      });
+    }
+    if (
+      targetIdx < 0 &&
+      typeof pref.audioTrackIndex === 'number' &&
+      pref.audioTrackIndex >= 0 &&
+      pref.audioTrackIndex < tracks.length
+    ) {
+      targetIdx = pref.audioTrackIndex;
+    }
+    if (targetIdx >= 0) {
+      this.hls.audioTrack = targetIdx;
+      this.currentAudioTrackIndex = targetIdx;
+      const track = tracks[targetIdx];
+      this.activeAudioLabel = track.name || formatLanguageCode(track.lang);
+      this.refreshOsdHints();
+    }
+  }
+
+  private handleAudioOrLangSwitch(): void {
+    if (this.alternatives.length > 1) {
+      const nextIdx = (this.activeAlternativeIndex + 1) % this.alternatives.length;
+      const nextStream = this.alternatives[nextIdx];
+      const { current } = this.getPlaybackTimes();
+      this.play(this.currentTitle, nextStream, {
+        ...this.currentOptions,
+        activeStreamIndex: nextIdx,
+        startPositionSec: current >= 10 ? Math.floor(current) : undefined,
+        initialPreference: { streamLabel: nextStream.label },
+      });
+      this.emitTrackPreference();
+      this.showOsd(`Dil / Kaynak: ${nextStream.label}`, 3500);
+      return;
+    }
+
+    if (this.usingAvPlay) {
+      const avplay = getAvPlay();
+      if (avplay && avplay.getTotalTrackInfo && avplay.setSelectTrack) {
+        try {
+          const allTracks = avplay.getTotalTrackInfo() || [];
+          const audioTracks = allTracks.filter((t) => t.type === 'AUDIO' && typeof t.index === 'number');
+          if (audioTracks.length > 1) {
+            this.activeAvPlayAudioPos = (this.activeAvPlayAudioPos + 1) % audioTracks.length;
+            this.currentAudioTrackIndex = this.activeAvPlayAudioPos;
+            const picked = audioTracks[this.activeAvPlayAudioPos];
+            avplay.setSelectTrack('AUDIO', picked.index!);
+            const langLabel = this.parseAvPlayAudioLabel(picked.extra_info, this.activeAvPlayAudioPos);
+            this.activeAudioLabel = langLabel;
+            this.emitTrackPreference();
+            this.showOsd(`Ses Dili: ${langLabel}`, 3000);
+            return;
+          }
+        } catch {
+          // Ignore unsupported track switching
+        }
+      }
+    } else if (this.hls && this.hls.audioTracks && this.hls.audioTracks.length > 1) {
+      const nextAudioIdx = (this.hls.audioTrack + 1) % this.hls.audioTracks.length;
+      this.hls.audioTrack = nextAudioIdx;
+      this.currentAudioTrackIndex = nextAudioIdx;
+      const track = this.hls.audioTracks[nextAudioIdx];
+      const label = track.name || formatLanguageCode(track.lang);
+      this.activeAudioLabel = label;
+      this.emitTrackPreference();
+      this.showOsd(`Ses Dili: ${label}`, 3000);
+      return;
+    }
+
+    this.showOsd(`Dil / Ses: ${this.activeAudioLabel}`, 2500);
+  }
+
+  private handleSubtitleSwitch(): void {
+    if (this.subtitles.length === 0) {
+      this.showOsd('Altyazı bulunamadı', 2500);
+      return;
+    }
+    const nextIdx =
+      this.activeSubtitleIndex < this.subtitles.length - 1 ? this.activeSubtitleIndex + 1 : -1;
+    this.activeSubtitleIndex = nextIdx;
+    void this.loadSubtitleTrack(nextIdx);
+    this.emitTrackPreference();
+    const label = nextIdx >= 0 ? this.subtitles[nextIdx].label : 'Kapalı';
+    this.showOsd(`Altyazı: ${label}`, 3000);
+  }
+
   private showOsd(label: string, durationMs = 2500): void {
     this.currentLabelPrefix = label;
     const osd = this.container.querySelector('#player-osd');
     const titleEl = this.container.querySelector('.player-osd-title');
     if (titleEl) titleEl.textContent = this.currentTitle;
     this.refreshOsdProgress();
+    this.refreshOsdHints();
     if (osd) osd.classList.add('visible');
 
     if (this.osdTimer !== null) {
@@ -687,6 +1111,20 @@ export class VideoPlayer {
       return;
     }
 
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.handleAudioOrLangSwitch();
+      return;
+    }
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.handleSubtitleSwitch();
+      return;
+    }
+
     if (this.usingAvPlay) {
       const avplay = getAvPlay();
       if (!avplay) return;
@@ -708,10 +1146,6 @@ export class VideoPlayer {
           avplay.play();
           this.showOsd('Oynatılıyor', 2500);
         }
-      } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-        e.preventDefault();
-        e.stopPropagation();
-        this.showOsd(state === 'PAUSED' ? 'Duraklatıldı' : 'Oynatılıyor', 3000);
       }
       return;
     }
@@ -734,10 +1168,6 @@ export class VideoPlayer {
         this.videoEl.pause();
         this.showOsd('Duraklatıldı', 0);
       }
-    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-      e.preventDefault();
-      e.stopPropagation();
-      this.showOsd(this.videoEl.paused ? 'Duraklatıldı' : 'Oynatılıyor', 3000);
     }
   }
 
