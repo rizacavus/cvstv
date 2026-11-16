@@ -32,6 +32,11 @@ body {
   user-select: none;
 }
 
+input, textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 body.avplay-active {
   background-color: transparent !important;
 }
@@ -80,13 +85,20 @@ body.avplay-active .modal-overlay {
   flex-shrink: 0;
 }
 
-.brand {
-  font-size: 32px;
-  font-weight: 800;
-  letter-spacing: 1px;
-  color: #e50914;
+.brand-wrap {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
   margin-right: 24px;
-  white-space: nowrap;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+}
+
+.brand-logo {
+  height: 54px;
+  width: auto;
+  display: block;
 }
 
 .source-tabs {
@@ -122,19 +134,30 @@ body.avplay-active .modal-overlay {
   align-items: center;
 }
 
-.search-input {
+.search-box {
   background-color: #151a24;
-  color: #f1f5f9;
-  border: 2px solid rgba(255, 255, 255, 0.15);
+  border: 2px solid rgba(255, 255, 255, 0.18);
   border-radius: 10px;
-  padding: 12px 18px;
+  padding: 2px 6px;
+  margin-right: 10px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.search-input {
+  background-color: transparent;
+  color: #f1f5f9;
+  border: none;
+  outline: none;
+  padding: 10px 12px;
   font-size: 20px;
-  width: 260px;
-  margin-right: 12px;
+  width: 240px;
 }
 
 .btn-primary, .btn-secondary {
-  padding: 12px 22px;
+  padding: 12px 20px;
   border-radius: 10px;
   font-size: 20px;
   font-weight: 600;
@@ -143,8 +166,16 @@ body.avplay-active .modal-overlay {
   white-space: nowrap;
 }
 
-.topbar-actions .btn-primary {
-  margin-right: 12px;
+.btn-secondary.hidden {
+  display: none;
+}
+
+.topbar-actions button {
+  margin-right: 10px;
+}
+
+.topbar-actions button:last-child {
+  margin-right: 0;
 }
 
 .btn-primary {
@@ -166,16 +197,51 @@ body.avplay-active .modal-overlay {
   padding: 16px 48px 36px;
 }
 
-.status-bar {
+.category-bar {
   display: -webkit-flex;
   display: flex;
-  -webkit-justify-content: space-between;
-  justify-content: space-between;
   -webkit-align-items: center;
   align-items: center;
-  margin-bottom: 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  padding: 4px 4px 16px;
+  margin-bottom: 6px;
+}
+
+.category-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.category-tab {
+  background-color: #151a24;
+  color: #cbd5e1;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 8px 18px;
+  border-radius: 999px;
   font-size: 18px;
-  color: #94a3b8;
+  font-weight: 600;
+  cursor: pointer;
+  margin-right: 10px;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+}
+
+.category-tab.active {
+  background-color: #e50914;
+  color: #ffffff;
+  border-color: #e50914;
+}
+
+.search-summary {
+  margin-bottom: 12px;
+  font-size: 19px;
+  color: #38bdf8;
+  font-weight: 600;
+}
+
+.search-summary.hidden {
+  display: none;
 }
 
 /* Chrome 56 compatible 6-column card grid using Flexbox (2 rows fit in 1080p) */
@@ -485,16 +551,14 @@ body.avplay-active .player-wrapper {
   left: 60px;
   right: 60px;
   bottom: 48px;
-  background-color: rgba(11, 14, 20, 0.85);
+  background-color: rgba(11, 14, 20, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 14px;
   padding: 18px 28px;
   display: -webkit-flex;
   display: flex;
-  -webkit-justify-content: space-between;
-  justify-content: space-between;
-  -webkit-align-items: center;
-  align-items: center;
+  -webkit-flex-direction: column;
+  flex-direction: column;
   z-index: 110;
   opacity: 0;
   transition: opacity 0.25s ease;
@@ -503,6 +567,15 @@ body.avplay-active .player-wrapper {
 
 .player-osd.visible {
   opacity: 1;
+}
+
+.player-osd-row {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  -webkit-align-items: center;
+  align-items: center;
 }
 
 .player-osd-title {
@@ -515,6 +588,22 @@ body.avplay-active .player-wrapper {
   font-size: 20px;
   color: #38bdf8;
   font-weight: 600;
+}
+
+.player-progress-track {
+  width: 100%;
+  height: 8px;
+  background-color: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 14px;
+}
+
+.player-progress-fill {
+  height: 100%;
+  width: 0%;
+  background-color: #e50914;
+  border-radius: 999px;
 }
 
 .empty-state {

@@ -46,9 +46,17 @@ export interface MediaDetail {
   streams: VideoStream[];
 }
 
+export interface CategoryItem {
+  id: string;
+  name: string;
+  path: string;
+}
+
 export interface SourceAdapter {
   id: string;
+  getCategories?(): CategoryItem[];
   fetchHome(baseUrl: string, page?: number): Promise<MediaItem[]>;
+  fetchCategory?(baseUrl: string, categoryPath: string, page?: number): Promise<MediaItem[]>;
   search(baseUrl: string, query: string): Promise<MediaItem[]>;
   fetchDetail(baseUrl: string, item: MediaItem): Promise<MediaDetail>;
 }

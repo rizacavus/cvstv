@@ -51,7 +51,10 @@ export class VideoPlayer {
   private videoEl: HTMLVideoElement | null = null;
   private usingAvPlay = false;
   private osdTimer: number | null = null;
+  private osdTickTimer: number | null = null;
   private currentTitle = '';
+  private currentLabelPrefix = '';
+  private avPlayCurrentMs = 0;
   private onClose: () => void;
 
   constructor(container: HTMLElement, onClose: () => void) {
@@ -60,9 +63,24 @@ export class VideoPlayer {
     this.handleKeyDown = this.handleKeyDown.bind(this);
   }
 
+  private renderOsdMarkup(title: string): string {
+    return `
+      <div class="player-osd" id="player-osd">
+        <div class="player-osd-row">
+          <span class="player-osd-title">${this.escapeHtml(title)}</span>
+          <span class="player-osd-status" id="player-osd-status"></span>
+        </div>
+        <div class="player-progress-track">
+          <div class="player-progress-fill" id="player-progress-fill"></div>
+        </div>
+      </div>
+    `;
+  }
+
   public play(title: string, stream: VideoStream, referer?: string): void {
     this.destroyMedia();
     this.currentTitle = title;
+    this.avPlayCurrentMs = 0;
     this.container.classList.remove('hidden');
     window.addEventListener('keydown', this.handleKeyDown);
 
@@ -75,10 +93,7 @@ export class VideoPlayer {
       this.container.innerHTML = `
         <div class="player-wrapper">
           <iframe class="player-iframe" src="${this.escapeHtml(iframeSrc)}" allowfullscreen allow="autoplay; fullscreen"></iframe>
-          <div class="player-osd" id="player-osd">
-            <span class="player-osd-title">${this.escapeHtml(title)}</span>
-            <span class="player-osd-status" id="player-osd-status">Geri: Çıkış</span>
-          </div>
+          ${this.renderOsdMarkup(title)}
         </div>
       `;
       this.showOsd('Yükleniyor...');
@@ -131,10 +146,7 @@ export class VideoPlayer {
     this.container.innerHTML = `
       <div class="player-wrapper">
         <object id="av-player" type="application/avplayer" class="avplayer-object"></object>
-        <div class="player-osd" id="player-osd">
-          <span class="player-osd-title">${this.escapeHtml(title)}</span>
-          <span class="player-osd-status" id="player-osd-status">Hazırlanıyor...</span>
-        </div>
+        ${this.renderOsdMarkup(title)}
       </div>
     `;
     this.showOsd('Bağlanıyor...', 4000);
@@ -154,7 +166,7 @@ export class VideoPlayer {
           avplay.setStreamingProperty('HTTP_HEADER', `Referer: ${ref}\r\n`);
         }
       } catch {
-        // Some firmware builds reject optional streaming properties
+        // Optional streaming properties
       }
 
       avplay.setListener({
@@ -162,10 +174,12 @@ export class VideoPlayer {
           this.showOsd('Tamponlanıyor...', 3000);
         },
         onbufferingcomplete: () => {
-          this.showOsd('Oynatılıyor', 1500);
+          this.showOsd('Oynatılıyor', 2500);
+        },
+        oncurrentplaytime: (ms: number) => {
+          this.avPlayCurrentMs = ms;
         },
         onerror: (err) => {
-          // Fall back to HTML5/HLS.js if AVPlay fails (e.g. unsupported container/codec)
           this.stopAvPlayOnly();
           this.showOsd(`AVPlay hatası (${String(err)}), HTML5 deneniyor...`, 3000);
           this.playWithHtml5(title, stream);
@@ -179,7 +193,7 @@ export class VideoPlayer {
         () => {
           if (!this.usingAvPlay) return;
           avplay.play();
-          this.showOsd('Oynatılıyor', 1500);
+          this.showOsd('Oynatılıyor', 3000);
         },
         () => {
           this.stopAvPlayOnly();
@@ -208,10 +222,7 @@ export class VideoPlayer {
         <video id="tv-video" class="player-video" autoplay playsinline>
           ${tracksHtml}
         </video>
-        <div class="player-osd" id="player-osd">
-          <span class="player-osd-title">${this.escapeHtml(title)}</span>
-          <span class="player-osd-status" id="player-osd-status"></span>
-        </div>
+        ${this.renderOsdMarkup(title)}
       </div>
     `;
 
@@ -238,7 +249,8 @@ export class VideoPlayer {
       video.play().catch(() => {});
     }
 
-    video.addEventListener('playing', () => this.showOsd('Oynatılıyor', 1500));
+    video.addEventListener('playing', () => this.showOsd('Oynatılıyor', 3000));
+    video.addEventListener('loadedmetadata', () => this.refreshOsdProgress());
     video.addEventListener('error', () => {
       this.showOsd('Video yüklenemedi', 5000);
     });
@@ -271,6 +283,10 @@ export class VideoPlayer {
       window.clearTimeout(this.osdTimer);
       this.osdTimer = null;
     }
+    if (this.osdTickTimer !== null) {
+      window.clearInterval(this.osdTickTimer);
+      this.osdTickTimer = null;
+    }
     this.stopAvPlayOnly();
     if (this.hls) {
       this.hls.destroy();
@@ -284,21 +300,75 @@ export class VideoPlayer {
     }
   }
 
-  private showOsd(status: string, durationMs = 2500): void {
-    const osd = this.container.querySelector('#player-osd');
+  private getPlaybackTimes(): { current: number; duration: number } {
+    if (this.usingAvPlay) {
+      const avplay = getAvPlay();
+      if (!avplay) return { current: 0, duration: 0 };
+      try {
+        const cur = (avplay.getCurrentTime() || this.avPlayCurrentMs || 0) / 1000;
+        const dur = (avplay.getDuration() || 0) / 1000;
+        return { current: cur, duration: dur };
+      } catch {
+        return { current: this.avPlayCurrentMs / 1000, duration: 0 };
+      }
+    }
+    if (this.videoEl) {
+      return {
+        current: this.videoEl.currentTime || 0,
+        duration: isFinite(this.videoEl.duration) ? this.videoEl.duration : 0,
+      };
+    }
+    return { current: 0, duration: 0 };
+  }
+
+  private refreshOsdProgress(): void {
     const statusEl = this.container.querySelector('#player-osd-status');
+    const fillEl = this.container.querySelector<HTMLElement>('#player-progress-fill');
+    const { current, duration } = this.getPlaybackTimes();
+
+    if (statusEl) {
+      if (duration > 0) {
+        statusEl.textContent = `${this.currentLabelPrefix} • ${formatTime(current)} / ${formatTime(duration)}`;
+      } else if (current > 0) {
+        statusEl.textContent = `${this.currentLabelPrefix} • ${formatTime(current)}`;
+      } else {
+        statusEl.textContent = this.currentLabelPrefix;
+      }
+    }
+    if (fillEl) {
+      const pct = duration > 0 ? Math.min(100, Math.max(0, (current / duration) * 100)) : 0;
+      fillEl.style.width = `${pct.toFixed(1)}%`;
+    }
+  }
+
+  private showOsd(label: string, durationMs = 2500): void {
+    this.currentLabelPrefix = label;
+    const osd = this.container.querySelector('#player-osd');
     const titleEl = this.container.querySelector('.player-osd-title');
     if (titleEl) titleEl.textContent = this.currentTitle;
-    if (statusEl) statusEl.textContent = status;
+    this.refreshOsdProgress();
     if (osd) osd.classList.add('visible');
 
     if (this.osdTimer !== null) {
       window.clearTimeout(this.osdTimer);
       this.osdTimer = null;
     }
+    if (this.osdTickTimer !== null) {
+      window.clearInterval(this.osdTickTimer);
+      this.osdTickTimer = null;
+    }
+
+    this.osdTickTimer = window.setInterval(() => {
+      this.refreshOsdProgress();
+    }, 500);
+
     if (durationMs > 0) {
       this.osdTimer = window.setTimeout(() => {
         osd?.classList.remove('visible');
+        if (this.osdTickTimer !== null) {
+          window.clearInterval(this.osdTickTimer);
+          this.osdTickTimer = null;
+        }
       }, durationMs);
     }
   }
@@ -316,7 +386,6 @@ export class VideoPlayer {
       if (!avplay) return;
       const state = avplay.getState();
 
-      // Enter (13), Space (32), MediaPlayPause (10252), MediaPlay (415), MediaPause (19)
       if (
         e.key === ' ' ||
         e.key === 'Enter' ||
@@ -328,21 +397,25 @@ export class VideoPlayer {
         e.stopPropagation();
         if (state === 'PLAYING' && e.keyCode !== 415) {
           avplay.pause();
-          this.showOsd(`Duraklatıldı (${formatTime(avplay.getCurrentTime() / 1000)})`, 0);
+          this.showOsd('Duraklatıldı', 0);
         } else {
           avplay.play();
-          this.showOsd(`Oynatılıyor (${formatTime(avplay.getCurrentTime() / 1000)})`, 2000);
+          this.showOsd('Oynatılıyor', 2500);
         }
       } else if (e.key === 'ArrowRight' || e.keyCode === 417) {
         e.preventDefault();
         e.stopPropagation();
         avplay.jumpForward(10000);
-        this.showOsd(`+10sn (${formatTime(avplay.getCurrentTime() / 1000)})`, 2000);
+        this.showOsd('+10sn', 2500);
       } else if (e.key === 'ArrowLeft' || e.keyCode === 412) {
         e.preventDefault();
         e.stopPropagation();
         avplay.jumpBackward(10000);
-        this.showOsd(`-10sn (${formatTime(avplay.getCurrentTime() / 1000)})`, 2000);
+        this.showOsd('-10sn', 2500);
+      } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.showOsd(state === 'PAUSED' ? 'Duraklatıldı' : 'Oynatılıyor', 3000);
       }
       return;
     }
@@ -360,21 +433,25 @@ export class VideoPlayer {
       e.stopPropagation();
       if (this.videoEl.paused && e.keyCode !== 19) {
         this.videoEl.play().catch(() => {});
-        this.showOsd(`Oynatılıyor (${formatTime(this.videoEl.currentTime)})`, 2000);
+        this.showOsd('Oynatılıyor', 2500);
       } else {
         this.videoEl.pause();
-        this.showOsd(`Duraklatıldı (${formatTime(this.videoEl.currentTime)})`, 0);
+        this.showOsd('Duraklatıldı', 0);
       }
     } else if (e.key === 'ArrowRight' || e.keyCode === 417) {
       e.preventDefault();
       e.stopPropagation();
       this.videoEl.currentTime = Math.min(this.videoEl.duration || Infinity, this.videoEl.currentTime + 10);
-      this.showOsd(`+10sn (${formatTime(this.videoEl.currentTime)})`, 2000);
+      this.showOsd('+10sn', 2500);
     } else if (e.key === 'ArrowLeft' || e.keyCode === 412) {
       e.preventDefault();
       e.stopPropagation();
       this.videoEl.currentTime = Math.max(0, this.videoEl.currentTime - 10);
-      this.showOsd(`-10sn (${formatTime(this.videoEl.currentTime)})`, 2000);
+      this.showOsd('-10sn', 2500);
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.showOsd(this.videoEl.paused ? 'Duraklatıldı' : 'Oynatılıyor', 3000);
     }
   }
 

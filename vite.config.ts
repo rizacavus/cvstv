@@ -101,6 +101,7 @@ function devCorsProxy(): Plugin {
         }
 
         const args = [
+          '-4',
           '-s',
           '-L',
           '--max-time',
@@ -163,7 +164,7 @@ function devCorsProxy(): Plugin {
           return;
         }
 
-        const args = ['-s', '-L', '--max-time', '20', '-A', USER_AGENT];
+        const args = ['-4', '-s', '-L', '--max-time', '20', '-A', USER_AGENT];
         if (referer) {
           args.push('-H', `Referer: ${referer}`);
         }

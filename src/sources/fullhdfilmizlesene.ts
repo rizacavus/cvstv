@@ -1,5 +1,23 @@
 import { fetchText, parseHtml, resolveUrl } from '../services/http';
-import { MediaDetail, MediaItem, SourceAdapter, SubtitleTrack, VideoStream } from '../types';
+import { CategoryItem, MediaDetail, MediaItem, SourceAdapter, SubtitleTrack, VideoStream } from '../types';
+
+const FULLHD_CATEGORIES: CategoryItem[] = [
+  { id: 'all', name: 'Tümü', path: '' },
+  { id: 'dublaj', name: 'Türkçe Dublaj', path: '/filmizle/turkce-dublaj-filmler-1' },
+  { id: 'altyazi', name: 'Türkçe Altyazılı', path: '/filmizle/turkce-altyazili-filmler-1' },
+  { id: '4k', name: '4K', path: '/filmizle/4k-filmler' },
+  { id: 'imdb', name: 'IMDb Yüksek', path: '/filmizle/imdb-puani-yuksek-filmler' },
+  { id: 'aksiyon', name: 'Aksiyon', path: '/filmizle/aksiyon-filmleri' },
+  { id: 'bilim-kurgu', name: 'Bilim Kurgu', path: '/filmizle/bilim-kurgu-filmleri' },
+  { id: 'animasyon', name: 'Animasyon', path: '/filmizle/animasyon-filmleri-izle' },
+  { id: 'komedi', name: 'Komedi', path: '/filmizle/komedi-filmleri' },
+  { id: 'korku', name: 'Korku', path: '/filmizle/korku-filmleri' },
+  { id: 'dram', name: 'Dram', path: '/filmizle/dram-filmler-izle' },
+  { id: 'macera', name: 'Macera', path: '/filmizle/macera-filmleri-izle-1' },
+  { id: 'fantastik', name: 'Fantastik', path: '/filmizle/fantastik-filmler' },
+  { id: 'gerilim', name: 'Gerilim', path: '/filmizle/gerilim-filmleri' },
+  { id: 'belgesel', name: 'Belgesel', path: '/filmizle/belgesel-filmleri' },
+];
 
 function rot13(str: string): string {
   return str.replace(/[a-zA-Z]/g, (c) => {
@@ -245,15 +263,30 @@ function formatIsoDuration(iso?: string): string | undefined {
 
 export const fullhdFilmizleseneAdapter: SourceAdapter = {
   id: 'fullhdfilmizlesene',
+  getCategories(): CategoryItem[] {
+    return FULLHD_CATEGORIES;
+  },
   async fetchHome(baseUrl: string, page = 1): Promise<MediaItem[]> {
     const url = page > 1 ? `${baseUrl.replace(/\/+$/, '')}/page/${page}/` : baseUrl;
     const html = await fetchText(url);
     const doc = parseHtml(html);
     return extractItemsFromDoc(doc, baseUrl);
   },
+  async fetchCategory(baseUrl: string, categoryPath: string, page = 1): Promise<MediaItem[]> {
+    if (!categoryPath) {
+      return this.fetchHome(baseUrl, page);
+    }
+    const cleanBase = baseUrl.replace(/\/+$/, '');
+    const cleanPath = categoryPath.startsWith('/') ? categoryPath : `/${categoryPath}`;
+    const url = page > 1 ? `${cleanBase}${cleanPath}/${page}` : `${cleanBase}${cleanPath}`;
+    const html = await fetchText(url);
+    const doc = parseHtml(html);
+    return extractItemsFromDoc(doc, baseUrl);
+  },
   async search(baseUrl: string, query: string): Promise<MediaItem[]> {
     const cleanBase = baseUrl.replace(/\/+$/, '');
-    const url = `${cleanBase}/arama/${encodeURIComponent(query)}`;
+    const encoded = encodeURIComponent(query.trim()).replace(/%20/g, '+');
+    const url = `${cleanBase}/arama/${encoded}`;
     const html = await fetchText(url);
     const doc = parseHtml(html);
     return extractItemsFromDoc(doc, baseUrl);

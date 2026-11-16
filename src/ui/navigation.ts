@@ -56,8 +56,21 @@ export class SpatialNavigator {
     }
 
     const active = document.activeElement as HTMLElement | null;
-    if (active && active.tagName === 'INPUT' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-      return;
+    if (active && active.tagName === 'INPUT') {
+      const input = active as HTMLInputElement;
+      if (e.keyCode === 65376 || e.keyCode === 65385) {
+        input.blur();
+        return;
+      }
+      if (e.key === 'Enter') {
+        return;
+      }
+      if (e.key === 'ArrowLeft' && (input.selectionStart ?? 0) > 0) {
+        return;
+      }
+      if (e.key === 'ArrowRight' && (input.selectionEnd ?? 0) < input.value.length) {
+        return;
+      }
     }
 
     if (e.key === 'Enter' && active) {
@@ -99,8 +112,12 @@ export class SpatialNavigator {
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
 
-    let best: HTMLElement | null = null;
-    let bestScore = Infinity;
+    let bestSameRow: HTMLElement | null = null;
+    let bestSameRowScore = Infinity;
+    let bestAny: HTMLElement | null = null;
+    let bestAnyScore = Infinity;
+
+    const isHorizontal = direction === 'ArrowLeft' || direction === 'ArrowRight';
 
     for (const el of candidates) {
       if (el === current) continue;
@@ -136,12 +153,22 @@ export class SpatialNavigator {
       if (!isValid) continue;
 
       const score = primaryDist + secondaryDist * 2.5;
-      if (score < bestScore) {
-        bestScore = score;
-        best = el;
+      if (isHorizontal) {
+        const sameRowThreshold = Math.max(rect.height, r.height) * 0.75;
+        if (Math.abs(dy) <= sameRowThreshold && score < bestSameRowScore) {
+          bestSameRowScore = score;
+          bestSameRow = el;
+        }
+      }
+      if (score < bestAnyScore) {
+        bestAnyScore = score;
+        bestAny = el;
       }
     }
 
-    return best;
+    if (isHorizontal) {
+      return bestSameRow;
+    }
+    return bestAny;
   }
 }

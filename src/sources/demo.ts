@@ -32,6 +32,9 @@ const DEMO_ITEMS: MediaItem[] = [
 
 export const demoAdapter: SourceAdapter = {
   id: 'demo',
+  getCategories() {
+    return [{ id: 'all', name: 'Tümü', path: '' }];
+  },
   async fetchHome(): Promise<MediaItem[]> {
     return DEMO_ITEMS;
   },

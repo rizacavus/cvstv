@@ -15,6 +15,9 @@ import { VideoPlayer } from './ui/player';
 class CvsTvApp {
   private sources: SourceConfig[];
   private activeSourceId: string;
+  private activeCategoryId = 'all';
+  private activeCategoryPath = '';
+  private activeSearchQuery = '';
   private items: MediaItem[] = [];
   private isLoading = false;
   private errorMsg = '';
@@ -37,16 +40,21 @@ class CvsTvApp {
 
     app.innerHTML = `
       <header class="topbar">
-        <div class="brand">CVS TV</div>
+        <div class="brand-wrap">
+          <img src="./brand-logo.png" class="brand-logo" alt="CVS TV" />
+        </div>
         <div class="source-tabs" id="source-tabs"></div>
         <div class="topbar-actions">
-          <input type="text" id="search-input" class="search-input" data-focusable="true" placeholder="Film ara..." />
-          <button id="search-btn" class="btn-primary" data-focusable="true">Ara</button>
+          <form id="search-form" class="search-box" tabindex="0" data-focusable="true">
+            <input type="search" id="search-input" class="search-input" placeholder="Film ara (OK)..." />
+          </form>
+          <button id="clear-search-btn" class="btn-secondary hidden" data-focusable="true">Temizle</button>
           <button id="settings-btn" class="btn-secondary" data-focusable="true">Kaynak Adresleri</button>
         </div>
       </header>
       <main class="main-content">
-        <div class="status-bar" id="status-bar"></div>
+        <div class="category-bar" id="category-bar"></div>
+        <div class="search-summary hidden" id="search-summary"></div>
         <div class="media-grid" id="media-grid"></div>
       </main>
       <div class="modal-overlay hidden" id="detail-modal"></div>
@@ -72,28 +80,63 @@ class CvsTvApp {
     this.bindEvents();
     this.navigator.init();
     this.renderSourceTabs();
-    this.loadHome();
+    this.renderCategoryBar();
+    this.loadCategory();
   }
 
   private bindEvents(): void {
-    const searchBtn = document.querySelector('#search-btn') as HTMLButtonElement;
+    const searchForm = document.querySelector('#search-form') as HTMLFormElement;
+    const clearSearchBtn = document.querySelector('#clear-search-btn') as HTMLButtonElement;
     const searchInput = document.querySelector('#search-input') as HTMLInputElement;
     const settingsBtn = document.querySelector('#settings-btn') as HTMLButtonElement;
 
-    searchBtn.addEventListener('click', () => {
+    const triggerSearch = () => {
       const q = searchInput.value.trim();
       if (q) {
         this.performSearch(q);
       } else {
-        this.loadHome();
+        this.clearSearch();
+      }
+    };
+
+    // Clicking or pressing OK on the focusable search box opens the keyboard/focuses input
+    searchForm.addEventListener('click', (e) => {
+      if (e.target !== searchInput) {
+        searchInput.focus();
+        searchInput.click();
       }
     });
 
+    searchForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      searchInput.blur();
+      triggerSearch();
+    });
+
     searchInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' || e.keyCode === 65376) {
         e.preventDefault();
-        searchBtn.click();
+        e.stopPropagation();
+        searchInput.blur();
+        triggerSearch();
+      } else if (e.keyCode === 65385 || e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        searchInput.blur();
+        searchForm.focus();
       }
+    });
+
+    searchInput.addEventListener('change', () => {
+      const q = searchInput.value.trim();
+      if (q && q !== this.activeSearchQuery) {
+        triggerSearch();
+      }
+    });
+
+    clearSearchBtn.addEventListener('click', () => {
+      searchInput.value = '';
+      this.clearSearch();
     });
 
     settingsBtn.addEventListener('click', () => this.openSettingsModal());
@@ -122,31 +165,99 @@ class CvsTvApp {
         const id = btn.dataset.sourceId!;
         if (id !== this.activeSourceId) {
           this.activeSourceId = id;
+          this.activeCategoryId = 'all';
+          this.activeCategoryPath = '';
+          this.activeSearchQuery = '';
+          const searchInput = document.querySelector<HTMLInputElement>('#search-input');
+          if (searchInput) searchInput.value = '';
           saveActiveSourceId(id);
           this.renderSourceTabs();
-          this.loadHome();
+          this.renderCategoryBar();
+          this.updateSearchUi();
+          this.loadCategory();
         }
       });
     });
   }
 
-  private async loadHome(): Promise<void> {
+  private renderCategoryBar(): void {
+    const barEl = document.querySelector('#category-bar');
+    if (!barEl) return;
+    const source = this.getActiveSource();
+    const adapter = getAdapter(source.id);
+    const categories = adapter?.getCategories ? adapter.getCategories() : [{ id: 'all', name: 'Tümü', path: '' }];
+
+    barEl.innerHTML = categories
+      .map(
+        (cat) => `
+        <button
+          class="category-tab ${!this.activeSearchQuery && cat.id === this.activeCategoryId ? 'active' : ''}"
+          data-cat-id="${cat.id}"
+          data-cat-path="${cat.path}"
+          data-focusable="true"
+        >${cat.name}</button>
+      `
+      )
+      .join('');
+
+    barEl.querySelectorAll<HTMLButtonElement>('.category-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeCategoryId = btn.dataset.catId || 'all';
+        this.activeCategoryPath = btn.dataset.catPath || '';
+        this.activeSearchQuery = '';
+        const searchInput = document.querySelector<HTMLInputElement>('#search-input');
+        if (searchInput) searchInput.value = '';
+        this.renderCategoryBar();
+        this.updateSearchUi();
+        this.loadCategory();
+      });
+    });
+  }
+
+  private updateSearchUi(): void {
+    const clearBtn = document.querySelector('#clear-search-btn');
+    const summaryEl = document.querySelector('#search-summary');
+    if (this.activeSearchQuery) {
+      clearBtn?.classList.remove('hidden');
+      if (summaryEl) {
+        summaryEl.classList.remove('hidden');
+        summaryEl.textContent = this.isLoading
+          ? `"${this.activeSearchQuery}" sitede aranıyor...`
+          : `"${this.activeSearchQuery}" için ${this.items.length} sonuç`;
+      }
+    } else {
+      clearBtn?.classList.add('hidden');
+      summaryEl?.classList.add('hidden');
+    }
+  }
+
+  private clearSearch(): void {
+    this.activeSearchQuery = '';
+    this.renderCategoryBar();
+    this.updateSearchUi();
+    this.loadCategory();
+  }
+
+  private async loadCategory(): Promise<void> {
     const source = this.getActiveSource();
     const adapter = getAdapter(source.id);
     if (!adapter) return;
 
     this.isLoading = true;
     this.errorMsg = '';
-    this.renderStatus();
+    this.updateSearchUi();
+    this.renderGrid();
 
     try {
-      this.items = await adapter.fetchHome(source.baseUrl, 1);
+      this.items = adapter.fetchCategory
+        ? await adapter.fetchCategory(source.baseUrl, this.activeCategoryPath, 1)
+        : await adapter.fetchHome(source.baseUrl, 1);
     } catch (err) {
       this.items = [];
       this.errorMsg = `Bağlantı hatası (${source.baseUrl}): ${(err as Error).message}`;
     } finally {
       this.isLoading = false;
-      this.renderStatus();
+      this.updateSearchUi();
       this.renderGrid();
     }
   }
@@ -156,9 +267,12 @@ class CvsTvApp {
     const adapter = getAdapter(source.id);
     if (!adapter) return;
 
+    this.activeSearchQuery = query;
     this.isLoading = true;
     this.errorMsg = '';
-    this.renderStatus(`"${query}" aranıyor...`);
+    this.renderCategoryBar();
+    this.updateSearchUi();
+    this.renderGrid();
 
     try {
       this.items = await adapter.search(source.baseUrl, query);
@@ -167,19 +281,9 @@ class CvsTvApp {
       this.errorMsg = `Arama hatası: ${(err as Error).message}`;
     } finally {
       this.isLoading = false;
-      this.renderStatus(`"${query}" için ${this.items.length} sonuç`);
+      this.updateSearchUi();
       this.renderGrid();
     }
-  }
-
-  private renderStatus(customText?: string): void {
-    const statusEl = document.querySelector('#status-bar')!;
-    const source = this.getActiveSource();
-    const left = this.isLoading
-      ? 'Yükleniyor...'
-      : customText || `${source.name} (${source.baseUrl})`;
-    const right = this.errorMsg ? this.errorMsg : `${this.items.length} içerik`;
-    statusEl.innerHTML = `<span>${left}</span><span>${right}</span>`;
   }
 
   private renderGrid(): void {
@@ -394,7 +498,7 @@ class CvsTvApp {
       }
       saveSources(this.sources);
       this.closeModals();
-      this.loadHome();
+      this.loadCategory();
     });
 
     this.navigator.focusFirst(modal);
