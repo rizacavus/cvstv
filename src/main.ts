@@ -1,15 +1,22 @@
 import './style.css';
 import {
+  WatchHistoryEntry,
+  clearAllWatchHistory,
+  getWatchHistoryEntry,
   loadActiveSourceId,
   loadProxyUrl,
   loadSavedSources,
+  loadWatchHistory,
   loadWatchProgress,
+  normalizeMediaKey,
   saveActiveSourceId,
   saveProxyUrl,
   saveSources,
+  saveWatchHistoryEntry,
+  updateWatchHistoryProgress,
 } from './services/storage';
 import { DEFAULT_SOURCES, getAdapter } from './sources/registry';
-import { MediaItem, SourceConfig } from './types';
+import { MediaItem, SourceConfig, VideoStream } from './types';
 import { SpatialNavigator } from './ui/navigation';
 import { VideoPlayer } from './ui/player';
 
@@ -19,6 +26,8 @@ class CvsTvApp {
   private activeCategoryId = 'all';
   private activeCategoryPath = '';
   private activeSearchQuery = '';
+  private isHistoryView = false;
+  private historyEntries: WatchHistoryEntry[] = [];
   private items: MediaItem[] = [];
   private isLoading = false;
   private errorMsg = '';
@@ -67,9 +76,13 @@ class CvsTvApp {
 
     const playerEl = document.querySelector<HTMLElement>('#player-overlay')!;
     this.player = new VideoPlayer(playerEl, () => {
+      if (this.isHistoryView) {
+        this.historyEntries = loadWatchHistory();
+      }
       const openModal = document.querySelector('#detail-modal:not(.hidden)');
       if (openModal) {
         const firstPlayable =
+          openModal.querySelector<HTMLElement>('.episode-btn.last-watched') ||
           openModal.querySelector<HTMLElement>('.stream-btn') ||
           openModal.querySelector<HTMLElement>('.episode-btn');
         if (firstPlayable) {
@@ -78,6 +91,10 @@ class CvsTvApp {
         }
         this.navigator.focusFirst(openModal);
       } else {
+        if (this.isHistoryView) {
+          this.renderCategoryBar();
+          this.renderGrid();
+        }
         this.navigator.focusFirst(document);
       }
     });
@@ -151,24 +168,67 @@ class CvsTvApp {
     return this.sources.find((s) => s.id === this.activeSourceId) || this.sources[0];
   }
 
+  private formatTimeShort(sec: number): string {
+    const s = Math.floor(sec);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+    return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+  }
+
+  private rewriteUrlToBase(rawUrl: string, baseUrl: string): string {
+    try {
+      const target = new URL(rawUrl);
+      const base = new URL(baseUrl);
+      return `${base.origin}${target.pathname}${target.search}${target.hash}`;
+    } catch {
+      return rawUrl;
+    }
+  }
+
   private renderSourceTabs(): void {
     const tabsEl = document.querySelector('#source-tabs')!;
-    tabsEl.innerHTML = this.sources
+    const sourceButtonsHtml = this.sources
       .map(
         (s) => `
         <button
-          class="source-tab ${s.id === this.activeSourceId ? 'active' : ''}"
+          class="source-tab ${!this.isHistoryView && s.id === this.activeSourceId ? 'active' : ''}"
           data-source-id="${s.id}"
           data-focusable="true"
         >${s.name}</button>
       `
       )
       .join('');
+    const historyButtonHtml = `
+      <button
+        class="source-tab ${this.isHistoryView ? 'active' : ''}"
+        data-source-id="__history__"
+        data-focusable="true"
+      >Geçmiş</button>
+    `;
+    tabsEl.innerHTML = `${sourceButtonsHtml}${historyButtonHtml}`;
 
     tabsEl.querySelectorAll<HTMLButtonElement>('.source-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.sourceId!;
-        if (id !== this.activeSourceId) {
+        if (id === '__history__') {
+          if (!this.isHistoryView) {
+            this.isHistoryView = true;
+            this.activeSearchQuery = '';
+            const searchInput = document.querySelector<HTMLInputElement>('#search-input');
+            if (searchInput) searchInput.value = '';
+            this.historyEntries = loadWatchHistory();
+            this.renderSourceTabs();
+            this.renderCategoryBar();
+            this.updateSearchUi();
+            this.renderGrid();
+          }
+          return;
+        }
+
+        if (this.isHistoryView || id !== this.activeSourceId) {
+          this.isHistoryView = false;
           this.activeSourceId = id;
           this.activeCategoryId = 'all';
           this.activeCategoryPath = '';
@@ -188,6 +248,27 @@ class CvsTvApp {
   private renderCategoryBar(): void {
     const barEl = document.querySelector('#category-bar');
     if (!barEl) return;
+
+    if (this.isHistoryView) {
+      barEl.innerHTML = `
+        <div class="history-header-bar">
+          <span class="history-title">İzleme Geçmişi (${this.historyEntries.length})</span>
+          ${
+            this.historyEntries.length > 0
+              ? '<button class="category-tab" id="clear-history-btn" data-focusable="true">Geçmişi Temizle</button>'
+              : ''
+          }
+        </div>
+      `;
+      barEl.querySelector('#clear-history-btn')?.addEventListener('click', () => {
+        clearAllWatchHistory();
+        this.historyEntries = [];
+        this.renderCategoryBar();
+        this.renderGrid();
+      });
+      return;
+    }
+
     const source = this.getActiveSource();
     const adapter = getAdapter(source.id);
     const categories = adapter?.getCategories ? adapter.getCategories() : [{ id: 'all', name: 'Tümü', path: '' }];
@@ -226,9 +307,12 @@ class CvsTvApp {
       clearBtn?.classList.remove('hidden');
       if (summaryEl) {
         summaryEl.classList.remove('hidden');
+        const count = this.isHistoryView
+          ? this.getFilteredHistoryEntries().length
+          : this.items.length;
         summaryEl.textContent = this.isLoading
           ? `"${this.activeSearchQuery}" sitede aranıyor...`
-          : `"${this.activeSearchQuery}" için ${this.items.length} sonuç`;
+          : `"${this.activeSearchQuery}" için ${count} sonuç`;
       }
     } else {
       clearBtn?.classList.add('hidden');
@@ -236,14 +320,32 @@ class CvsTvApp {
     }
   }
 
+  private getFilteredHistoryEntries(): WatchHistoryEntry[] {
+    if (!this.activeSearchQuery) return this.historyEntries;
+    const q = this.activeSearchQuery.toLowerCase();
+    return this.historyEntries.filter((entry) => entry.item.title.toLowerCase().indexOf(q) !== -1);
+  }
+
   private clearSearch(): void {
     this.activeSearchQuery = '';
     this.renderCategoryBar();
     this.updateSearchUi();
+    if (this.isHistoryView) {
+      this.renderGrid();
+      return;
+    }
     this.loadCategory();
   }
 
   private async loadCategory(): Promise<void> {
+    if (this.isHistoryView) {
+      this.historyEntries = loadWatchHistory();
+      this.renderCategoryBar();
+      this.updateSearchUi();
+      this.renderGrid();
+      return;
+    }
+
     const source = this.getActiveSource();
     const adapter = getAdapter(source.id);
     if (!adapter) return;
@@ -268,6 +370,13 @@ class CvsTvApp {
   }
 
   private async performSearch(query: string): Promise<void> {
+    if (this.isHistoryView) {
+      this.activeSearchQuery = query;
+      this.updateSearchUi();
+      this.renderGrid();
+      return;
+    }
+
     const source = this.getActiveSource();
     const adapter = getAdapter(source.id);
     if (!adapter) return;
@@ -293,6 +402,61 @@ class CvsTvApp {
 
   private renderGrid(): void {
     const gridEl = document.querySelector('#media-grid')!;
+    if (this.isHistoryView) {
+      const entries = this.getFilteredHistoryEntries();
+      if (entries.length === 0) {
+        gridEl.innerHTML = `
+          <div class="empty-state">
+            ${
+              this.activeSearchQuery
+                ? `"${this.activeSearchQuery}" için izleme geçmişinde sonuç bulunamadı.`
+                : 'İzleme geçmişi boş. Bir film veya dizi izlediğinizde buradan kaldığınız yerden devam edebilirsiniz.'
+            }
+          </div>
+        `;
+        this.navigator.focusFirst();
+        return;
+      }
+
+      gridEl.innerHTML = entries
+        .map((entry, idx) => {
+          const sourceObj = this.sources.find((s) => s.id === entry.sourceId);
+          const sourceLabel = sourceObj ? sourceObj.name : entry.sourceId;
+          const timeText = entry.positionSec >= 10 ? this.formatTimeShort(entry.positionSec) : '';
+          const progressMeta = [entry.episodeTitle, timeText].filter(Boolean).join(' • ');
+          const fallbackMeta = [entry.item.year, entry.item.rating ? `IMDb ${entry.item.rating}` : '']
+            .filter(Boolean)
+            .join(' • ');
+          return `
+            <div role="button" tabindex="0" class="media-card" data-history-index="${idx}" data-history-key="${entry.key}" data-focusable="true">
+              <div class="media-poster-wrap">
+                <img class="media-poster" src="${entry.item.poster}" alt="${entry.item.title}" />
+                <span class="media-badge">${sourceLabel}</span>
+              </div>
+              <div class="media-info">
+                <div class="media-title">${entry.item.title}</div>
+                <div class="media-meta">${progressMeta || fallbackMeta}</div>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      gridEl.querySelectorAll<HTMLElement>('.media-card').forEach((card) => {
+        card.addEventListener('click', () => {
+          this.lastFocusedCard = card;
+          const idx = Number(card.dataset.historyIndex);
+          const entry = entries[idx];
+          if (entry) {
+            this.openDetailModal(entry.item, entry);
+          }
+        });
+      });
+
+      this.navigator.focusFirst(gridEl);
+      return;
+    }
+
     if (this.isLoading) {
       gridEl.innerHTML = '<div class="empty-state">İçerikler yükleniyor...</div>';
       return;
@@ -336,7 +500,7 @@ class CvsTvApp {
     this.navigator.focusFirst(gridEl);
   }
 
-  private async openDetailModal(item: MediaItem): Promise<void> {
+  private async openDetailModal(item: MediaItem, historyEntry?: WatchHistoryEntry): Promise<void> {
     const modal = document.querySelector('#detail-modal')!;
     modal.classList.remove('hidden');
     modal.innerHTML = `
@@ -351,22 +515,50 @@ class CvsTvApp {
 
     modal.querySelector('#detail-close-btn')?.addEventListener('click', () => this.closeModals());
 
-    const source = this.getActiveSource();
+    const targetSourceId = historyEntry?.sourceId || this.activeSourceId;
+    const source = this.sources.find((s) => s.id === targetSourceId) || this.getActiveSource();
     const adapter = getAdapter(source.id);
     if (!adapter) return;
 
-    try {
-      const detail = await adapter.fetchDetail(source.baseUrl, item);
+    const targetItem = historyEntry
+      ? { ...item, url: this.rewriteUrlToBase(item.url, source.baseUrl) }
+      : item;
 
+    try {
+      const detail = await adapter.fetchDetail(source.baseUrl, targetItem);
+      const remembered = historyEntry || getWatchHistoryEntry(detail.id) || getWatchHistoryEntry(item.id);
       const savedProgress = loadWatchProgress(detail.id);
-      const formatResume = (sec: number) => {
-        const s = Math.floor(sec);
-        const h = Math.floor(s / 3600);
-        const m = Math.floor((s % 3600) / 60);
-        const r = s % 60;
-        const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
-        return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
-      };
+      const isSeries = Boolean(
+        (detail.seasons && detail.seasons.length > 0) || (detail.episodes && detail.episodes.length > 0)
+      );
+
+      let currentSeasonUrl =
+        detail.activeSeasonUrl || (detail.seasons && detail.seasons[0] ? detail.seasons[0].url : undefined);
+      let currentEpisodes = detail.episodes || [];
+
+      if (
+        isSeries &&
+        remembered &&
+        remembered.seasonUrl &&
+        detail.seasons &&
+        detail.seasons.length > 0 &&
+        adapter.fetchSeasonEpisodes
+      ) {
+        const rememberedSeasonKey = normalizeMediaKey(remembered.seasonUrl);
+        const matchedSeason = detail.seasons.find(
+          (s) => normalizeMediaKey(s.url) === rememberedSeasonKey
+        );
+        if (matchedSeason) {
+          if (!currentSeasonUrl || normalizeMediaKey(currentSeasonUrl) !== rememberedSeasonKey) {
+            try {
+              currentEpisodes = await adapter.fetchSeasonEpisodes(source.baseUrl, matchedSeason.url);
+            } catch {
+              // Keep initial season episodes if fetch fails
+            }
+          }
+          currentSeasonUrl = matchedSeason.url;
+        }
+      }
 
       const badges: string[] = [];
       if (detail.rating) badges.push(`<span class="detail-badge badge-imdb">IMDb ${detail.rating}</span>`);
@@ -378,7 +570,13 @@ class CvsTvApp {
       );
       if (savedProgress && savedProgress.positionSec >= 10) {
         badges.push(
-          `<span class="detail-badge badge-resume">Kaldığınız Yer: ${formatResume(savedProgress.positionSec)}</span>`
+          `<span class="detail-badge badge-resume">Kaldığınız Yer: ${this.formatTimeShort(savedProgress.positionSec)}</span>`
+        );
+      } else if (isSeries && remembered && remembered.episodeTitle) {
+        const timePart =
+          remembered.positionSec >= 10 ? ` (${this.formatTimeShort(remembered.positionSec)})` : '';
+        badges.push(
+          `<span class="detail-badge badge-resume">Kaldığınız Bölüm: ${remembered.episodeTitle}${timePart}</span>`
         );
       }
 
@@ -399,7 +597,6 @@ class CvsTvApp {
         metaRows.push(`<div><strong>Oyuncular:</strong> ${detail.cast}</div>`);
       }
 
-      const isSeries = Boolean((detail.seasons && detail.seasons.length > 0) || (detail.episodes && detail.episodes.length > 0));
       const streamsHtml =
         detail.streams.length > 0
           ? detail.streams
@@ -418,28 +615,40 @@ class CvsTvApp {
               .map(
                 (s, idx) =>
                   `<button class="btn-secondary season-btn ${
-                    (detail.activeSeasonUrl ? s.url === detail.activeSeasonUrl : idx === 0) ? 'active' : ''
+                    (
+                      currentSeasonUrl
+                        ? normalizeMediaKey(s.url) === normalizeMediaKey(currentSeasonUrl)
+                        : idx === 0
+                    )
+                      ? 'active'
+                      : ''
                   }" data-season-url="${s.url}" data-focusable="true">${s.name}</button>`
               )
               .join('')}</div>`
           : '';
 
+      let lastWatchedEpKey =
+        remembered && remembered.episodeUrl ? normalizeMediaKey(remembered.episodeUrl) : '';
+
       const renderEpisodesMarkup = (eps: { title: string; url: string }[]) =>
         eps.length > 0
           ? eps
-              .map((ep) => {
+              .map((ep, idx) => {
                 const epProg = loadWatchProgress(ep.url);
                 const resumeLabel =
                   epProg && epProg.positionSec >= 10
-                    ? ` (${formatResume(epProg.positionSec)})`
+                    ? ` (${this.formatTimeShort(epProg.positionSec)})`
                     : '';
-                return `<button class="btn-secondary episode-btn" data-ep-url="${ep.url}" data-ep-title="${ep.title}" data-focusable="true">${ep.title}${resumeLabel}</button>`;
+                const isLast = Boolean(lastWatchedEpKey && normalizeMediaKey(ep.url) === lastWatchedEpKey);
+                return `<button class="btn-secondary episode-btn${
+                  isLast ? ' last-watched' : ''
+                }" data-ep-idx="${idx}" data-ep-url="${ep.url}" data-ep-title="${ep.title}" data-focusable="true">${ep.title}${resumeLabel}</button>`;
               })
               .join('')
           : '<div class="detail-desc">Bu sezonda bölüm bulunamadı.</div>';
 
       const episodesHtml = isSeries
-        ? `<div class="episode-list" id="episode-list">${renderEpisodesMarkup(detail.episodes || [])}</div><div class="detail-desc hidden" id="episode-status"></div>`
+        ? `<div class="episode-list" id="episode-list">${renderEpisodesMarkup(currentEpisodes)}</div><div class="detail-desc hidden" id="episode-status"></div>`
         : '';
 
       modal.innerHTML = `
@@ -464,51 +673,113 @@ class CvsTvApp {
 
       modal.querySelector('#detail-close-btn')?.addEventListener('click', () => this.closeModals());
 
-      const bindEpisodeButtons = () => {
-        modal.querySelectorAll<HTMLButtonElement>('.episode-btn').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            if (!adapter.fetchEpisodeStreams) return;
-            const epUrl = btn.dataset.epUrl!;
-            const epTitle = btn.dataset.epTitle || '';
-            const statusEl = modal.querySelector('#episode-status');
-            const streamListEl = modal.querySelector('#stream-list');
+      const buildHistoryItem = (): MediaItem => ({
+        id: detail.id,
+        title: detail.title,
+        poster: detail.poster,
+        url: targetItem.url,
+        year: detail.year,
+        rating: detail.rating,
+        quality: detail.quality,
+      });
+
+      const playEpisodeAt = async (epIdx: number, fromAutoAdvance = false): Promise<void> => {
+        if (epIdx < 0 || epIdx >= currentEpisodes.length || !adapter.fetchEpisodeStreams) return;
+        const ep = currentEpisodes[epIdx];
+        lastWatchedEpKey = normalizeMediaKey(ep.url);
+
+        modal.querySelectorAll<HTMLButtonElement>('.episode-btn').forEach((b) => {
+          const bKey = b.dataset.epUrl ? normalizeMediaKey(b.dataset.epUrl) : '';
+          if (bKey === lastWatchedEpKey) {
+            b.classList.add('last-watched');
+          } else {
+            b.classList.remove('last-watched');
+          }
+        });
+
+        const statusEl = modal.querySelector('#episode-status');
+        const streamListEl = modal.querySelector('#stream-list');
+        if (statusEl) {
+          statusEl.textContent = `${ep.title} kaynakları alınıyor...`;
+          statusEl.classList.remove('hidden');
+        }
+        if (streamListEl) streamListEl.innerHTML = '';
+
+        try {
+          const epStreams = await adapter.fetchEpisodeStreams(source.baseUrl, ep.url);
+          if (statusEl) statusEl.classList.add('hidden');
+          if (epStreams.length === 0) {
+            if (fromAutoAdvance) {
+              this.player.close();
+            }
             if (statusEl) {
-              statusEl.textContent = `${epTitle} kaynakları alınıyor...`;
+              statusEl.textContent = 'Bu bölüm için oynatılabilir kaynak bulunamadı.';
               statusEl.classList.remove('hidden');
             }
-            if (streamListEl) streamListEl.innerHTML = '';
+            return;
+          }
 
-            try {
-              const epStreams = await adapter.fetchEpisodeStreams(source.baseUrl, epUrl);
-              if (statusEl) statusEl.classList.add('hidden');
-              if (epStreams.length === 0) {
-                if (statusEl) {
-                  statusEl.textContent = 'Bu bölüm için oynatılabilir kaynak bulunamadı.';
-                  statusEl.classList.remove('hidden');
-                }
-                return;
-              }
-              if (streamListEl) {
-                streamListEl.innerHTML = epStreams
-                  .map(
-                    (s, i) =>
-                      `<button class="btn-primary stream-btn" data-ep-stream-idx="${i}" data-focusable="true">${epTitle} • ${s.label}</button>`
-                  )
-                  .join('');
-                streamListEl.querySelectorAll<HTMLButtonElement>('.stream-btn').forEach((sBtn) => {
-                  sBtn.addEventListener('click', () => {
-                    const sIdx = Number(sBtn.dataset.epStreamIdx);
-                    this.player.play(`${detail.title} - ${epTitle}`, epStreams[sIdx], epUrl, epUrl);
-                  });
-                });
-              }
-              this.player.play(`${detail.title} - ${epTitle}`, epStreams[0], epUrl, epUrl);
-            } catch (epErr) {
-              if (statusEl) {
-                statusEl.textContent = `Bölüm yüklenemedi: ${(epErr as Error).message}`;
-                statusEl.classList.remove('hidden');
-              }
-            }
+          const startEpisodeStream = (stream: VideoStream) => {
+            const existingEpProg = loadWatchProgress(ep.url);
+            saveWatchHistoryEntry({
+              sourceId: source.id,
+              item: buildHistoryItem(),
+              episodeTitle: ep.title,
+              episodeUrl: ep.url,
+              seasonUrl: currentSeasonUrl,
+              positionSec: existingEpProg ? existingEpProg.positionSec : 0,
+              durationSec: existingEpProg ? existingEpProg.durationSec : 0,
+            });
+
+            const hasNextInSeason = epIdx + 1 < currentEpisodes.length;
+            this.player.play(`${detail.title} - ${ep.title}`, stream, {
+              referer: ep.url,
+              mediaId: ep.url,
+              onProgress: (pos, dur) => {
+                updateWatchHistoryProgress(detail.id, pos, dur, ep.title, ep.url, currentSeasonUrl);
+              },
+              onEnded: hasNextInSeason
+                ? () => {
+                    const nextEp = currentEpisodes[epIdx + 1];
+                    this.player.showStatus(`Sonraki bölüm: ${nextEp.title}`, 4000);
+                    void playEpisodeAt(epIdx + 1, true);
+                  }
+                : undefined,
+            });
+          };
+
+          if (streamListEl) {
+            streamListEl.innerHTML = epStreams
+              .map(
+                (s, i) =>
+                  `<button class="btn-primary stream-btn" data-ep-stream-idx="${i}" data-focusable="true">${ep.title} • ${s.label}</button>`
+              )
+              .join('');
+            streamListEl.querySelectorAll<HTMLButtonElement>('.stream-btn').forEach((sBtn) => {
+              sBtn.addEventListener('click', () => {
+                const sIdx = Number(sBtn.dataset.epStreamIdx);
+                startEpisodeStream(epStreams[sIdx]);
+              });
+            });
+          }
+
+          startEpisodeStream(epStreams[0]);
+        } catch (epErr) {
+          if (fromAutoAdvance) {
+            this.player.close();
+          }
+          if (statusEl) {
+            statusEl.textContent = `Bölüm yüklenemedi: ${(epErr as Error).message}`;
+            statusEl.classList.remove('hidden');
+          }
+        }
+      };
+
+      const bindEpisodeButtons = () => {
+        modal.querySelectorAll<HTMLButtonElement>('.episode-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const epIdx = Number(btn.dataset.epIdx);
+            void playEpisodeAt(epIdx, false);
           });
         });
       };
@@ -519,17 +790,20 @@ class CvsTvApp {
         sBtn.addEventListener('click', async () => {
           if (!adapter.fetchSeasonEpisodes) return;
           const sUrl = sBtn.dataset.seasonUrl!;
+          currentSeasonUrl = sUrl;
           modal.querySelectorAll('.season-btn').forEach((b) => b.classList.remove('active'));
           sBtn.classList.add('active');
           const epListEl = modal.querySelector('#episode-list');
           if (epListEl) epListEl.innerHTML = '<div class="detail-desc">Bölümler yükleniyor...</div>';
           try {
-            const eps = await adapter.fetchSeasonEpisodes(source.baseUrl, sUrl);
+            currentEpisodes = await adapter.fetchSeasonEpisodes(source.baseUrl, sUrl);
             if (epListEl) {
-              epListEl.innerHTML = renderEpisodesMarkup(eps);
+              epListEl.innerHTML = renderEpisodesMarkup(currentEpisodes);
               bindEpisodeButtons();
-              const firstEp = epListEl.querySelector<HTMLElement>('.episode-btn');
-              firstEp?.focus();
+              const targetEp =
+                epListEl.querySelector<HTMLElement>('.episode-btn.last-watched') ||
+                epListEl.querySelector<HTMLElement>('.episode-btn');
+              targetEp?.focus();
             }
           } catch (sErr) {
             if (epListEl) {
@@ -542,15 +816,33 @@ class CvsTvApp {
       modal.querySelectorAll<HTMLButtonElement>('.stream-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           const idx = Number(btn.dataset.streamIdx);
-          this.player.play(detail.title, detail.streams[idx], source.baseUrl, detail.id);
+          const existingProg = loadWatchProgress(detail.id);
+          saveWatchHistoryEntry({
+            sourceId: source.id,
+            item: buildHistoryItem(),
+            positionSec: existingProg ? existingProg.positionSec : 0,
+            durationSec: existingProg ? existingProg.durationSec : 0,
+          });
+          this.player.play(detail.title, detail.streams[idx], {
+            referer: source.baseUrl,
+            mediaId: detail.id,
+            onProgress: (pos, dur) => {
+              updateWatchHistoryProgress(detail.id, pos, dur);
+            },
+          });
         });
       });
 
+      const lastWatchedEpBtn = modal.querySelector<HTMLElement>('.episode-btn.last-watched');
       const firstPlayable =
+        lastWatchedEpBtn ||
         modal.querySelector<HTMLElement>('.stream-btn') ||
         modal.querySelector<HTMLElement>('.episode-btn');
       if (firstPlayable) {
         firstPlayable.focus();
+        if (lastWatchedEpBtn && typeof lastWatchedEpBtn.scrollIntoView === 'function') {
+          lastWatchedEpBtn.scrollIntoView({ block: 'nearest' });
+        }
       } else {
         this.navigator.focusFirst(modal);
       }
@@ -600,12 +892,12 @@ class CvsTvApp {
         <div class="settings-list">
           ${itemsHtml}
           <div class="settings-item">
-            <label for="proxy-url-input">Proxy Adresi (Referer/CORS Aşımı - Opsiyonel)</label>
+            <label for="proxy-url-input">Proxy Adresi (Opsiyonel — Boş bırakılırsa TV doğrudan bağlanır)</label>
             <input
               id="proxy-url-input"
               type="text"
               value="${proxyUrl}"
-              placeholder="Örn: http://192.168.34.10:5173"
+              placeholder="Boş = Doğrudan TV bağlantısı (PC gerektirmez)"
               data-focusable="true"
             />
           </div>
@@ -640,6 +932,22 @@ class CvsTvApp {
   private closeModals(): void {
     document.querySelector('#detail-modal')?.classList.add('hidden');
     document.querySelector('#settings-modal')?.classList.add('hidden');
+    if (this.isHistoryView) {
+      const prevKey = this.lastFocusedCard?.dataset.historyKey;
+      this.historyEntries = loadWatchHistory();
+      this.renderCategoryBar();
+      this.renderGrid();
+      if (prevKey) {
+        const refreshedCard = Array.prototype.find.call(
+          document.querySelectorAll<HTMLElement>('.media-card'),
+          (el: HTMLElement) => el.dataset.historyKey === prevKey
+        ) as HTMLElement | undefined;
+        if (refreshedCard) {
+          refreshedCard.focus();
+          return;
+        }
+      }
+    }
     if (this.lastFocusedCard && document.body.contains(this.lastFocusedCard)) {
       this.lastFocusedCard.focus();
       return;

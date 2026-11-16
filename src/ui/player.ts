@@ -47,6 +47,13 @@ function formatTime(totalSec: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
 }
 
+export interface PlayOptions {
+  referer?: string;
+  mediaId?: string;
+  onProgress?: (positionSec: number, durationSec: number) => void;
+  onEnded?: () => void;
+}
+
 export class VideoPlayer {
   private container: HTMLElement;
   private hls: Hls | null = null;
@@ -65,7 +72,10 @@ export class VideoPlayer {
   private seekLastKeyAt = 0;
   private seekLastJumpAt = 0;
   private seekDirection: -1 | 0 | 1 = 0;
+  private playSessionId = 0;
   private onClose: () => void;
+  private onProgressCallback?: (positionSec: number, durationSec: number) => void;
+  private onEndedCallback?: () => void;
 
   constructor(container: HTMLElement, onClose: () => void) {
     this.container = container;
@@ -88,10 +98,18 @@ export class VideoPlayer {
     `;
   }
 
-  public play(title: string, stream: VideoStream, referer?: string, mediaId?: string): void {
+  public showStatus(message: string, durationMs = 3000): void {
+    this.showOsd(message, durationMs);
+  }
+
+  public play(title: string, stream: VideoStream, options: PlayOptions = {}): void {
+    this.playSessionId += 1;
+    const sessionId = this.playSessionId;
     this.destroyMedia();
     this.currentTitle = title;
-    this.currentMediaId = mediaId || '';
+    this.currentMediaId = options.mediaId || '';
+    this.onProgressCallback = options.onProgress;
+    this.onEndedCallback = options.onEnded;
     const saved = this.currentMediaId ? loadWatchProgress(this.currentMediaId) : null;
     this.resumePositionSec = saved && saved.positionSec >= 10 ? saved.positionSec : 0;
     this.resumeApplied = false;
@@ -104,6 +122,7 @@ export class VideoPlayer {
       this.persistProgress();
     }, 5000);
 
+    const referer = options.referer;
     if (stream.type === 'iframe') {
       const proxyOrigin = getProxyOrigin();
       const iframeSrc =
@@ -122,6 +141,30 @@ export class VideoPlayer {
 
     const resolvedStream = this.withProxyIfNeeded(stream, referer);
     const avplay = !import.meta.env.DEV ? getAvPlay() : null;
+
+    if (getProxyOrigin() === null && resolvedStream.type === 'hls') {
+      this.container.innerHTML = `
+        <div class="player-wrapper">
+          ${this.renderOsdMarkup(title)}
+        </div>
+      `;
+      this.showOsd('Yayın hazırlanıyor...', 5000);
+
+      void this.resolveCompatibleHlsUrl(resolvedStream.url).then((compatibleUrl) => {
+        if (sessionId !== this.playSessionId) return;
+        const playStream =
+          compatibleUrl !== resolvedStream.url ? { ...resolvedStream, url: compatibleUrl } : resolvedStream;
+        const streamReferer = this.inferStreamReferer(stream.url, referer);
+
+        if (avplay) {
+          this.playWithAvPlay(avplay, title, playStream, streamReferer);
+          return;
+        }
+        this.playWithHtml5(title, playStream);
+      });
+      return;
+    }
+
     if (avplay && resolvedStream.type === 'hls') {
       this.playWithAvPlay(avplay, title, resolvedStream, referer);
       return;
@@ -130,24 +173,91 @@ export class VideoPlayer {
     this.playWithHtml5(title, resolvedStream);
   }
 
+  private inferStreamReferer(streamUrl: string, fallbackReferer?: string): string | undefined {
+    if (streamUrl.includes('rapidvid') || streamUrl.includes('cdnimg')) {
+      return 'https://rapidvid.org/';
+    }
+    if (streamUrl.includes('molystream')) {
+      return 'https://dbx.molystream.org/';
+    }
+    return fallbackReferer;
+  }
+
+  private async resolveCompatibleHlsUrl(masterUrl: string): Promise<string> {
+    try {
+      const text = await new Promise<string>((resolve, reject) => {
+        let done = false;
+        const timer = window.setTimeout(() => {
+          if (!done) {
+            done = true;
+            reject(new Error('timeout'));
+          }
+        }, 6000);
+        fetch(masterUrl)
+          .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
+          .then((body) => {
+            if (!done) {
+              done = true;
+              window.clearTimeout(timer);
+              resolve(body);
+            }
+          })
+          .catch((e) => {
+            if (!done) {
+              done = true;
+              window.clearTimeout(timer);
+              reject(e);
+            }
+          });
+      });
+
+      if (!text.trimStart().startsWith('#EXTM3U') || !/\bav01\./i.test(text)) {
+        return masterUrl;
+      }
+
+      const lines = text.split(/\r?\n/);
+      const variants: { uri: string; bandwidth: number; hasAudioRef: boolean }[] = [];
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
+        let uri = '';
+        for (let j = i + 1; j < lines.length; j++) {
+          const next = lines[j].trim();
+          if (!next) continue;
+          if (!next.startsWith('#')) {
+            uri = next;
+            break;
+          }
+        }
+        if (!uri || /\bav01\./i.test(line)) continue;
+        const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+        variants.push({
+          uri,
+          bandwidth: bwMatch ? Number(bwMatch[1]) : 0,
+          hasAudioRef: /AUDIO="/i.test(line),
+        });
+      }
+
+      if (variants.length === 0) return masterUrl;
+      const muxed = variants.filter((v) => !v.hasAudioRef);
+      const pool = muxed.length > 0 ? muxed : variants;
+      pool.sort((a, b) => b.bandwidth - a.bandwidth);
+      return new URL(pool[0].uri, masterUrl).toString();
+    } catch {
+      return masterUrl;
+    }
+  }
+
   private withProxyIfNeeded(stream: VideoStream, referer?: string): VideoStream {
     const proxyOrigin = getProxyOrigin();
     if (proxyOrigin === null || stream.type !== 'hls') {
       return stream;
     }
-    const needsProxy =
-      import.meta.env.DEV ||
-      stream.url.includes('rapidvid') ||
-      stream.url.includes('imgcdn') ||
-      stream.url.includes('molystream');
+    const needsProxy = import.meta.env.DEV || !stream.url.includes('test-streams.mux.dev');
     if (!needsProxy) {
       return stream;
     }
-    const ref = stream.url.includes('rapidvid')
-      ? 'https://rapidvid.org/'
-      : stream.url.includes('molystream')
-        ? 'https://dbx.molystream.org/'
-        : referer || '';
+    const ref = this.inferStreamReferer(stream.url, referer) || '';
     const refParam = ref ? `&referer=${encodeURIComponent(ref)}` : '';
     return {
       ...stream,
@@ -186,11 +296,7 @@ export class VideoPlayer {
           'USER_AGENT',
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
         );
-        const ref = stream.url.includes('rapidvid')
-          ? 'https://rapidvid.org/'
-          : stream.url.includes('molystream')
-            ? 'https://dbx.molystream.org/'
-            : referer;
+        const ref = this.inferStreamReferer(stream.url, referer);
         if (ref) {
           avplay.setStreamingProperty('HTTP_HEADER', `Referer: ${ref}\r\n`);
         }
@@ -214,10 +320,7 @@ export class VideoPlayer {
           this.playWithHtml5(title, stream);
         },
         onstreamcompleted: () => {
-          if (this.currentMediaId) {
-            clearWatchProgress(this.currentMediaId);
-          }
-          this.close();
+          this.handleStreamCompleted();
         },
       });
 
@@ -322,9 +425,7 @@ export class VideoPlayer {
       this.refreshOsdProgress();
     });
     video.addEventListener('ended', () => {
-      if (this.currentMediaId) {
-        clearWatchProgress(this.currentMediaId);
-      }
+      this.handleStreamCompleted();
     });
     video.addEventListener('error', () => {
       this.showOsd('Video yüklenemedi', 5000);
@@ -332,6 +433,7 @@ export class VideoPlayer {
   }
 
   public close(): void {
+    this.playSessionId += 1;
     this.destroyMedia();
     this.container.classList.add('hidden');
     this.container.innerHTML = '';
@@ -361,11 +463,28 @@ export class VideoPlayer {
     this.seekDirection = 0;
   }
 
+  private handleStreamCompleted(): void {
+    if (this.currentMediaId) {
+      clearWatchProgress(this.currentMediaId);
+    }
+    const cb = this.onEndedCallback;
+    this.onEndedCallback = undefined;
+    this.currentMediaId = '';
+    if (cb) {
+      cb();
+    } else {
+      this.close();
+    }
+  }
+
   private persistProgress(): void {
     if (!this.currentMediaId || (!this.usingAvPlay && !this.videoEl)) return;
     const { current, duration } = this.getPlaybackTimes();
     if (current >= 10) {
       saveWatchProgress(this.currentMediaId, current, duration);
+      if (this.onProgressCallback) {
+        this.onProgressCallback(current, duration);
+      }
     }
   }
 

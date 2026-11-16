@@ -1,10 +1,11 @@
-import { SourceConfig } from '../types';
+import { MediaItem, SourceConfig } from '../types';
 
 const STORAGE_KEYS = {
   SOURCES: 'cvstv_sources_v1',
   ACTIVE_SOURCE: 'cvstv_active_source_v1',
-  PROXY_URL: 'cvstv_proxy_url_v1',
+  PROXY_URL: 'cvstv_proxy_url_v2',
   WATCH_PROGRESS: 'cvstv_watch_progress_v1',
+  WATCH_HISTORY: 'cvstv_watch_history_v1',
 };
 
 export interface WatchProgressEntry {
@@ -13,7 +14,19 @@ export interface WatchProgressEntry {
   updatedAt: number;
 }
 
-function normalizeMediaKey(mediaId: string): string {
+export interface WatchHistoryEntry {
+  key: string;
+  sourceId: string;
+  item: MediaItem;
+  episodeTitle?: string;
+  episodeUrl?: string;
+  seasonUrl?: string;
+  positionSec: number;
+  durationSec: number;
+  updatedAt: number;
+}
+
+export function normalizeMediaKey(mediaId: string): string {
   try {
     if (mediaId.startsWith('http://') || mediaId.startsWith('https://')) {
       return new URL(mediaId).pathname.replace(/\/+$/, '') || mediaId;
@@ -86,7 +99,86 @@ export function clearWatchProgress(mediaId: string): void {
   }
 }
 
-const DEFAULT_TV_PROXY = 'http://192.168.34.10:5173';
+export function loadWatchHistory(): WatchHistoryEntry[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.WATCH_HISTORY);
+    if (!raw) return [];
+    const list = JSON.parse(raw) as WatchHistoryEntry[];
+    return list.sort((a, b) => b.updatedAt - a.updatedAt);
+  } catch {
+    return [];
+  }
+}
+
+export function getWatchHistoryEntry(itemId: string): WatchHistoryEntry | null {
+  if (!itemId) return null;
+  const key = normalizeMediaKey(itemId);
+  const list = loadWatchHistory();
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].key === key) return list[i];
+  }
+  return null;
+}
+
+export function saveWatchHistoryEntry(entry: Omit<WatchHistoryEntry, 'key' | 'updatedAt'>): void {
+  if (!entry.item || !entry.item.id) return;
+  try {
+    const key = normalizeMediaKey(entry.item.id);
+    const list = loadWatchHistory().filter((x) => x.key !== key);
+    list.unshift({
+      ...entry,
+      key,
+      updatedAt: Date.now(),
+    });
+    localStorage.setItem(STORAGE_KEYS.WATCH_HISTORY, JSON.stringify(list.slice(0, 60)));
+  } catch {
+    // Ignore
+  }
+}
+
+export function updateWatchHistoryProgress(
+  itemId: string,
+  positionSec: number,
+  durationSec: number,
+  episodeTitle?: string,
+  episodeUrl?: string,
+  seasonUrl?: string
+): void {
+  if (!itemId) return;
+  try {
+    const key = normalizeMediaKey(itemId);
+    const list = loadWatchHistory();
+    let found = false;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].key === key) {
+        list[i].positionSec = Math.floor(positionSec);
+        list[i].durationSec = Math.floor(durationSec || 0);
+        if (episodeTitle) list[i].episodeTitle = episodeTitle;
+        if (episodeUrl) list[i].episodeUrl = episodeUrl;
+        if (seasonUrl) list[i].seasonUrl = seasonUrl;
+        list[i].updatedAt = Date.now();
+        found = true;
+        break;
+      }
+    }
+    if (found) {
+      list.sort((a, b) => b.updatedAt - a.updatedAt);
+      localStorage.setItem(STORAGE_KEYS.WATCH_HISTORY, JSON.stringify(list));
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export function clearAllWatchHistory(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEYS.WATCH_HISTORY);
+  } catch {
+    // Ignore
+  }
+}
+
+const DEFAULT_TV_PROXY = '';
 
 export function loadSavedSources(defaults: SourceConfig[]): SourceConfig[] {
   try {
@@ -130,9 +222,9 @@ export function loadProxyUrl(): string {
   try {
     const saved = localStorage.getItem(STORAGE_KEYS.PROXY_URL);
     if (saved !== null) return saved;
-    return import.meta.env.DEV ? '' : DEFAULT_TV_PROXY;
+    return DEFAULT_TV_PROXY;
   } catch {
-    return import.meta.env.DEV ? '' : DEFAULT_TV_PROXY;
+    return DEFAULT_TV_PROXY;
   }
 }
 

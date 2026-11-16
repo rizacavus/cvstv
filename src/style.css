@@ -568,6 +568,28 @@ body.avplay-active .modal-overlay {
   font-size: 18px;
 }
 
+.episode-btn.last-watched {
+  border-color: #38bdf8;
+  background-color: rgba(56, 189, 248, 0.16);
+  color: #e0f2fe;
+}
+
+.history-header-bar {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.history-title {
+  font-size: 22px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
 /* Settings Form */
 .settings-list {
   display: -webkit-flex;

@@ -52,9 +52,9 @@ function decodeScxUrl(encoded: string): string {
   return decodeBase64Utf8(rot13(encoded));
 }
 
-function decodeRapidvidP8(p8: string): { cm?: string; tm?: string; ct?: { file?: string; label?: string }[] } | null {
+function decodeRapidvidCipher(encoded: string): string {
   try {
-    const reversed = p8.split('').reverse().join('');
+    const reversed = encoded.split('').reverse().join('');
     const e = atob(reversed);
     let n = '';
     for (let i = 0; i < e.length; i++) {
@@ -62,8 +62,16 @@ function decodeRapidvidP8(p8: string): { cm?: string; tm?: string; ct?: { file?:
       const code = e.charCodeAt(i) - ((a.charCodeAt(0) % 5) + 1);
       n += String.fromCharCode(code);
     }
-    const jsonStr = decodeBase64Utf8(n);
-    return JSON.parse(jsonStr);
+    return decodeBase64Utf8(n);
+  } catch {
+    return '';
+  }
+}
+
+function decodeRapidvidP8(p8: string): { cm?: string; tm?: string; ct?: { file?: string; label?: string }[] } | null {
+  try {
+    const jsonStr = decodeRapidvidCipher(p8);
+    return jsonStr ? JSON.parse(jsonStr) : null;
   } catch {
     return null;
   }
@@ -76,36 +84,77 @@ async function resolveRapidvidStreams(
 ): Promise<VideoStream[]> {
   try {
     const html = await fetchText(embedUrl, referer);
-    const match = html.match(/window\._p8\s*=\s*['"]([^'"]+)['"]/);
-    if (!match) return [];
-
-    const data = decodeRapidvidP8(match[1]);
-    if (!data) return [];
-
-    const subtitles: SubtitleTrack[] = (data.ct || [])
-      .filter((t) => Boolean(t.file))
-      .map((t) => ({
-        label: (t.label || 'Altyazı').trim(),
-        url: t.file!,
-      }));
-
     const out: VideoStream[] = [];
-    if (data.cm) {
-      out.push({
-        label: `${label} (HD HLS)`,
-        url: data.cm,
-        type: 'hls',
-        subtitles,
-      });
+
+    const p8Match = html.match(/window\._p8\s*=\s*['"]([^'"]+)['"]/);
+    if (p8Match) {
+      const data = decodeRapidvidP8(p8Match[1]);
+      if (data) {
+        const subtitles: SubtitleTrack[] = (data.ct || [])
+          .filter((t) => Boolean(t.file))
+          .map((t) => ({
+            label: (t.label || 'Altyazı').trim(),
+            url: t.file!,
+          }));
+
+        if (data.cm) {
+          out.push({
+            label: `${label} (HD HLS)`,
+            url: data.cm,
+            type: 'hls',
+            subtitles,
+          });
+        }
+        if (data.tm && data.tm !== data.cm) {
+          out.push({
+            label: `${label} (Yedek HLS)`,
+            url: data.tm,
+            type: 'hls',
+            subtitles,
+          });
+        }
+      }
     }
-    if (data.tm && data.tm !== data.cm) {
-      out.push({
-        label: `${label} (Yedek HLS)`,
-        url: data.tm,
-        type: 'hls',
-        subtitles,
-      });
+
+    // Newer rapidvid format: jwSetup.sources = [{ "file": av('...') }] + jwSetup.tracks = [...]
+    if (out.length === 0) {
+      const subtitles: SubtitleTrack[] = [];
+      const tracksMatch = html.match(/jwSetup\.tracks\s*=\s*(\[[\s\S]*?\]);/);
+      if (tracksMatch) {
+        try {
+          const parsedTracks = JSON.parse(tracksMatch[1]) as { file?: string; label?: string }[];
+          parsedTracks.forEach((t) => {
+            if (t.file) {
+              subtitles.push({
+                label: (t.label || 'Altyazı').trim(),
+                url: t.file,
+              });
+            }
+          });
+        } catch {
+          // Ignore malformed tracks JSON
+        }
+      }
+
+      const avRegex = /\bav\(\s*['"]([^'"]+)['"]\s*\)/g;
+      const seenUrls = new Set<string>();
+      let avMatch: RegExpExecArray | null;
+      while ((avMatch = avRegex.exec(html)) !== null) {
+        const decoded = decodeRapidvidCipher(avMatch[1]).trim();
+        if (!decoded || (!decoded.startsWith('http://') && !decoded.startsWith('https://'))) {
+          continue;
+        }
+        if (seenUrls.has(decoded)) continue;
+        seenUrls.add(decoded);
+        out.push({
+          label: out.length === 0 ? `${label} (HD HLS)` : `${label} (Yedek HLS ${out.length + 1})`,
+          url: decoded,
+          type: 'hls',
+          subtitles,
+        });
+      }
     }
+
     return out;
   } catch {
     return [];
@@ -360,8 +409,8 @@ export const fullhdFilmizleseneAdapter: SourceAdapter = {
         const resolved = await resolveRapidvidStreams(entry.url, `${baseUrl.replace(/\/+$/, '')}/`, entry.label);
         if (resolved.length > 0) {
           streams.push(...resolved);
-          continue;
         }
+        continue;
       }
       const isHls = entry.url.includes('.m3u8');
       streams.push({

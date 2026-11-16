@@ -6,17 +6,36 @@ export function getProxyOrigin(): string | null {
   return proxy ? proxy : null;
 }
 
-export async function fetchText(url: string, referer?: string): Promise<string> {
-  const proxyOrigin = getProxyOrigin();
-  let targetUrl = url;
-  if (proxyOrigin !== null) {
-    targetUrl = `${proxyOrigin}/__proxy?url=${encodeURIComponent(url)}`;
-    if (referer) {
-      targetUrl += `&referer=${encodeURIComponent(referer)}`;
-    }
-  }
+function fetchWithTimeout(input: string, init: RequestInit, timeoutMs = 15000): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(new Error('Bağlantı zaman aşımına uğradı'));
+      }
+    }, timeoutMs);
 
-  const response = await fetch(targetUrl, {
+    fetch(input, init)
+      .then((res) => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(res);
+        }
+      })
+      .catch((err) => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          reject(err);
+        }
+      });
+  });
+}
+
+async function doGetText(targetUrl: string): Promise<string> {
+  const response = await fetchWithTimeout(targetUrl, {
     method: 'GET',
     headers: {
       Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -26,6 +45,26 @@ export async function fetchText(url: string, referer?: string): Promise<string> 
     throw new Error(`HTTP ${response.status}: ${response.statusText}`);
   }
   return response.text();
+}
+
+export async function fetchText(url: string, referer?: string): Promise<string> {
+  const proxyOrigin = getProxyOrigin();
+  if (proxyOrigin !== null) {
+    let targetUrl = `${proxyOrigin}/__proxy?url=${encodeURIComponent(url)}`;
+    if (referer) {
+      targetUrl += `&referer=${encodeURIComponent(referer)}`;
+    }
+    try {
+      return await doGetText(targetUrl);
+    } catch (proxyErr) {
+      if (!import.meta.env.DEV) {
+        return doGetText(url);
+      }
+      throw proxyErr;
+    }
+  }
+
+  return doGetText(url);
 }
 
 export function parseHtml(html: string): Document {

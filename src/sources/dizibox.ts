@@ -134,6 +134,37 @@ function decryptMolystreamHtml(html: string): string {
   }
 }
 
+function decodeHaydiOrOkRu(urlStr: string): string | null {
+  try {
+    if (urlStr.includes('haydi.php')) {
+      const parsed = new URL(urlStr);
+      const vParam = parsed.searchParams.get('v');
+      if (vParam) {
+        const decoded = atob(vParam).trim();
+        return decodeHaydiOrOkRu(decoded) || decoded;
+      }
+    }
+    const okMatch = urlStr.match(/ok\.ru\/(?:video|videoembed)\/(\d+)/i);
+    if (okMatch) {
+      return `https://ok.ru/videoembed/${okMatch[1]}`;
+    }
+  } catch {
+    // Ignore malformed base64/URL
+  }
+  return null;
+}
+
+function isInvalidEmbedHtml(html: string): boolean {
+  const lower = html.toLowerCase();
+  if (lower.includes('404 - no video found') || lower.includes('<title>404')) {
+    return true;
+  }
+  if (lower.includes('dizibox') && lower.includes('id="category-posts"')) {
+    return true;
+  }
+  return false;
+}
+
 async function resolveEmbedUrlToStreams(
   embedUrl: string,
   referer: string,
@@ -143,12 +174,20 @@ async function resolveEmbedUrlToStreams(
 ): Promise<VideoStream[]> {
   if (depth > 3) return [];
 
+  const directOkRu = decodeHaydiOrOkRu(embedUrl);
+  if (directOkRu) {
+    return [{ label, url: directOkRu, type: 'iframe' }];
+  }
+
   if (embedUrl.includes('.m3u8')) {
     return [{ label, url: embedUrl, type: 'hls' }];
   }
 
   try {
     const html = await fetchText(embedUrl, referer);
+    if (isInvalidEmbedHtml(html)) {
+      return [];
+    }
 
     // 1. Molystream CryptoJS AES payload
     if (embedUrl.includes('molystream') || html.includes('CryptoJS.AES.decrypt')) {
@@ -188,7 +227,7 @@ async function resolveEmbedUrlToStreams(
       }
     }
   } catch {
-    // Fallback to iframe
+    return [];
   }
 
   return [{ label, url: embedUrl, type: 'iframe' }];
@@ -362,8 +401,8 @@ export const diziboxAdapter: SourceAdapter = {
 
     const streams = await extractEpisodePageStreams(html, episodeUrl, baseUrl, mainLabel);
 
-    // Also try first alternative player option (e.g. Moly+) if present
-    const altOptions = options.filter((o) => !o.hasAttribute('selected') && o.value).slice(0, 2);
+    // Also try alternative player options (e.g. Moly+, Odnok) if present
+    const altOptions = options.filter((o) => !o.hasAttribute('selected') && o.value);
     for (const opt of altOptions) {
       const altUrl = resolveUrl(baseUrl, opt.value);
       const altLabel = opt.textContent?.trim() || 'Alternatif';
