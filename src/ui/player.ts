@@ -608,14 +608,37 @@ export class VideoPlayer {
 
     this.container.innerHTML = `
       <div class="player-wrapper">
-        <video id="tv-video" class="player-video" autoplay playsinline></video>
+        <video id="tv-video" class="player-video awaiting-frame" autoplay playsinline></video>
+        <div id="player-video-curtain" class="player-video-curtain"></div>
         ${this.renderOsdMarkup(title)}
       </div>
     `;
     this.bindTouchControls();
 
     const video = this.container.querySelector('#tv-video') as HTMLVideoElement;
+    const curtain = this.container.querySelector('#player-video-curtain') as HTMLElement | null;
     this.videoEl = video;
+
+    let frameRevealed = false;
+    let revealScheduled = false;
+    const revealVideoFrame = () => {
+      if (frameRevealed || revealScheduled || this.videoEl !== video) return;
+      if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0 || video.seeking) return;
+      revealScheduled = true;
+      const finishReveal = () => {
+        window.setTimeout(() => {
+          if (this.videoEl !== video) return;
+          frameRevealed = true;
+          video.classList.remove('awaiting-frame');
+          if (curtain) curtain.classList.add('hidden');
+        }, 120);
+      };
+      if (typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => window.requestAnimationFrame(finishReveal));
+      } else {
+        finishReveal();
+      }
+    };
 
     if (stream.type === 'hls' && Hls.isSupported()) {
       this.hls = new Hls({
@@ -689,6 +712,17 @@ export class VideoPlayer {
         }
       }
       this.showOsd('Oynatılıyor', 3000);
+      revealVideoFrame();
+    });
+    video.addEventListener('timeupdate', () => {
+      if (!video.paused && video.currentTime > 0.05) {
+        revealVideoFrame();
+      }
+    });
+    video.addEventListener('seeked', () => {
+      if (!video.paused) {
+        revealVideoFrame();
+      }
     });
     video.addEventListener('loadedmetadata', () => {
       if (this.resumePositionSec > 0 && !this.resumeApplied) {

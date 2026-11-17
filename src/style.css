@@ -867,6 +867,27 @@ body.avplay-active .player-wrapper {
   object-fit: contain;
 }
 
+.player-video.awaiting-frame {
+  opacity: 0.01;
+}
+
+.player-video-curtain {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background-color: #000000;
+  z-index: 102;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 0.14s ease;
+}
+
+.player-video-curtain.hidden {
+  opacity: 0;
+}
+
 .player-video::-webkit-media-controls,
 .player-video::-webkit-media-controls-enclosure,
 .player-video::-webkit-media-controls-start-playback-button,

@@ -105,9 +105,9 @@ public class MainActivity extends BridgeActivity {
                     @Override
                     public android.graphics.Bitmap getDefaultVideoPoster() {
                         android.graphics.Bitmap poster = android.graphics.Bitmap.createBitmap(
-                            1,
-                            1,
-                            android.graphics.Bitmap.Config.ARGB_8888
+                            16,
+                            16,
+                            android.graphics.Bitmap.Config.RGB_565
                         );
                         poster.eraseColor(Color.BLACK);
                         return poster;
