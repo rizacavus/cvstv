@@ -250,6 +250,37 @@ export async function postFormText(url: string, body: string): Promise<string> {
   return response.text();
 }
 
+export async function postJsonText(url: string, body: string, timeoutMs = 6000): Promise<string> {
+  if (isNativeApp()) {
+    return nativeHttpRequest(
+      url,
+      'POST',
+      {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'User-Agent': DEFAULT_HTTP_UA,
+      },
+      body
+    );
+  }
+  const response = await fetchWithTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body,
+    },
+    timeoutMs
+  );
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+  }
+  return response.text();
+}
+
 export function parseHtml(html: string): Document {
   return new DOMParser().parseFromString(html, 'text/html');
 }

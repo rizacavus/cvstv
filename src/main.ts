@@ -1,6 +1,7 @@
 import './style.css';
 import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
+import { getCachedAgeRating, lookupAgeRating } from './services/ageRating';
 import {
   FavoriteEntry,
   TrackPreference,
@@ -945,13 +946,17 @@ class CvsTvApp {
         }
       }
 
+      const ageKind = isSeries ? 'SHOW' : 'MOVIE';
+      const initialAgeRating =
+        detail.ageRating || getCachedAgeRating(detail.title, detail.year, ageKind);
+
       const badges: string[] = [];
       if (detail.rating) badges.push(`<span class="detail-badge badge-imdb">IMDb ${detail.rating}</span>`);
       if (detail.year) badges.push(`<span class="detail-badge">${detail.year}</span>`);
       if (detail.duration) badges.push(`<span class="detail-badge">${detail.duration}</span>`);
       if (detail.quality) badges.push(`<span class="detail-badge">${detail.quality}</span>`);
       badges.push(
-        `<span class="detail-badge badge-age">Yaş Sınırı: ${detail.ageRating || 'Belirtilmemiş'}</span>`
+        `<span class="detail-badge badge-age" id="detail-age-badge">Yaş Sınırı: ${initialAgeRating || 'Kontrol ediliyor...'}</span>`
       );
       if (savedProgress && savedProgress.positionSec >= 10) {
         badges.push(
@@ -1083,6 +1088,15 @@ class CvsTvApp {
       `;
 
       modal.querySelector('#detail-close-btn')?.addEventListener('click', () => this.closeModals());
+
+      if (!initialAgeRating) {
+        const ageBadgeEl = modal.querySelector<HTMLElement>('#detail-age-badge');
+        void lookupAgeRating(detail.title, detail.year, ageKind).then((resolvedAge) => {
+          if (ageBadgeEl && document.body.contains(ageBadgeEl)) {
+            ageBadgeEl.textContent = `Yaş Sınırı: ${resolvedAge || 'Belirtilmemiş'}`;
+          }
+        });
+      }
 
       const buildHistoryItem = (): MediaItem => ({
         id: detail.id,
