@@ -608,7 +608,7 @@ export class VideoPlayer {
 
     this.container.innerHTML = `
       <div class="player-wrapper">
-        <video id="tv-video" class="player-video" autoplay playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs="></video>
+        <video id="tv-video" class="player-video" autoplay playsinline></video>
         ${this.renderOsdMarkup(title)}
       </div>
     `;

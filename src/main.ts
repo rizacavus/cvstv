@@ -1124,7 +1124,17 @@ class CvsTvApp {
 
       const ensureAdultUnlocked = async (): Promise<boolean> => {
         if (adultUnlocked) return true;
-        const finalAge = resolvedAgeRating || (await ageLookupPromise);
+        let finalAge = resolvedAgeRating;
+        if (!finalAge) {
+          try {
+            finalAge = await Promise.race([
+              ageLookupPromise,
+              new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 2000)),
+            ]);
+          } catch {
+            finalAge = undefined;
+          }
+        }
         if (!isAdultAgeRating(finalAge)) return true;
         if (!loadParentalPin()) {
           const setupOk = await this.openPinModal({ mode: 'setup', canCancel: true });

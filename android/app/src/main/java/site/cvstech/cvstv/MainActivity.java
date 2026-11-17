@@ -101,6 +101,18 @@ public class MainActivity extends BridgeActivity {
                 webView.setBackgroundColor(Color.parseColor("#0b0e14"));
                 WebSettings settings = webView.getSettings();
                 settings.setMediaPlaybackRequiresUserGesture(false);
+                webView.setWebChromeClient(new com.getcapacitor.BridgeWebChromeClient(this.bridge) {
+                    @Override
+                    public android.graphics.Bitmap getDefaultVideoPoster() {
+                        android.graphics.Bitmap poster = android.graphics.Bitmap.createBitmap(
+                            1,
+                            1,
+                            android.graphics.Bitmap.Config.ARGB_8888
+                        );
+                        poster.eraseColor(Color.BLACK);
+                        return poster;
+                    }
+                });
                 webView.addJavascriptInterface(new AndroidWebFetchBridge(), "AndroidWebFetch");
             }
         }
