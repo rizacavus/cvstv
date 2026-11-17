@@ -993,6 +993,14 @@ body.avplay-active .player-wrapper {
  * Responsive styles for Android Phone, Tablet, and Android TV (DPR-scaled)
  * Only activated via html.platform-responsive so Tizen 1920x1080 is untouched.
  * ============================================================================ */
+html.platform-responsive {
+  background-color: #0b0e14;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+
 html.platform-responsive .main-content,
 html.platform-responsive .modal-card,
 html.platform-responsive .episodes-list,
@@ -1003,7 +1011,7 @@ html.platform-responsive .source-tabs {
 
 @media (max-width: 1366px) {
   html.platform-responsive .topbar {
-    padding: max(10px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 10px max(20px, env(safe-area-inset-left));
+    padding: max(10px, var(--safe-top)) max(20px, var(--safe-right)) 10px max(20px, var(--safe-left));
     gap: 10px;
   }
 
@@ -1046,7 +1054,7 @@ html.platform-responsive .source-tabs {
   }
 
   html.platform-responsive .sticky-subbar {
-    padding: 8px max(20px, env(safe-area-inset-right)) 8px max(20px, env(safe-area-inset-left));
+    padding: 8px max(20px, var(--safe-right)) 8px max(20px, var(--safe-left));
   }
 
   html.platform-responsive .category-tab {
@@ -1056,7 +1064,7 @@ html.platform-responsive .source-tabs {
   }
 
   html.platform-responsive .main-content {
-    padding: 16px max(20px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+    padding: 16px max(20px, var(--safe-right)) max(24px, var(--safe-bottom)) max(20px, var(--safe-left));
   }
 
   html.platform-responsive .media-grid {
@@ -1103,7 +1111,7 @@ html.platform-responsive .source-tabs {
   }
 
   html.platform-responsive .modal-overlay {
-    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    padding: max(16px, var(--safe-top)) max(16px, var(--safe-right)) max(16px, var(--safe-bottom)) max(16px, var(--safe-left));
   }
 
   html.platform-responsive .modal-card {
@@ -1150,9 +1158,9 @@ html.platform-responsive .source-tabs {
   }
 
   html.platform-responsive .player-osd {
-    left: 20px;
-    right: 20px;
-    bottom: max(18px, env(safe-area-inset-bottom));
+    left: max(20px, var(--safe-left));
+    right: max(20px, var(--safe-right));
+    bottom: max(18px, var(--safe-bottom));
     padding: 12px 16px;
   }
 
@@ -1169,18 +1177,18 @@ html.platform-responsive .source-tabs {
   }
 
   html.platform-responsive .player-subtitle {
-    left: 28px;
-    right: 28px;
-    bottom: 92px;
+    left: max(28px, var(--safe-left));
+    right: max(28px, var(--safe-right));
+    bottom: max(92px, calc(var(--safe-bottom) + 74px));
     font-size: 24px;
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 900px) and (min-height: 521px) {
   html.platform-responsive .topbar {
     -webkit-flex-wrap: wrap;
     flex-wrap: wrap;
-    padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left));
+    padding: max(8px, var(--safe-top)) max(14px, var(--safe-right)) 8px max(14px, var(--safe-left));
   }
 
   html.platform-responsive .brand-wrap {
@@ -1217,7 +1225,87 @@ html.platform-responsive .source-tabs {
   }
 }
 
-@media (max-width: 640px) {
+/* Landscape phones (wide but short viewport): single-row compact topbar & fullscreen feel */
+@media (max-height: 520px) {
+  html.platform-responsive .topbar {
+    -webkit-flex-wrap: nowrap;
+    flex-wrap: nowrap;
+    padding: max(6px, var(--safe-top)) max(14px, var(--safe-right)) 6px max(14px, var(--safe-left));
+    gap: 8px;
+  }
+
+  html.platform-responsive .brand-logo {
+    height: 28px;
+  }
+
+  html.platform-responsive .source-tabs {
+    -webkit-flex: 1;
+    flex: 1;
+    min-width: 0;
+    -webkit-flex-wrap: nowrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  html.platform-responsive .source-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  html.platform-responsive .source-tab {
+    padding: 6px 11px;
+    font-size: 13px;
+    margin-right: 6px;
+  }
+
+  html.platform-responsive .search-input {
+    width: 130px;
+    padding: 5px 8px;
+    font-size: 13px;
+  }
+
+  html.platform-responsive .topbar-actions .source-tab,
+  html.platform-responsive .topbar-actions .btn-secondary {
+    padding: 6px 10px;
+    font-size: 13px;
+    margin-right: 6px;
+  }
+
+  html.platform-responsive .sticky-subbar {
+    padding: 4px max(14px, var(--safe-right)) 4px max(14px, var(--safe-left));
+  }
+
+  html.platform-responsive .category-tab {
+    padding: 5px 11px;
+    font-size: 13px;
+  }
+
+  html.platform-responsive .main-content {
+    padding: 10px max(14px, var(--safe-right)) max(14px, var(--safe-bottom)) max(14px, var(--safe-left));
+  }
+
+  html.platform-responsive .media-card,
+  html.platform-responsive .history-card-slot {
+    width: calc(20% - 10px);
+    margin: 5px;
+  }
+
+  html.platform-responsive .media-grid {
+    margin: -5px;
+  }
+
+  html.platform-responsive .detail-poster {
+    width: 140px;
+    height: 205px;
+    margin-right: 16px;
+  }
+
+  html.platform-responsive .player-subtitle {
+    bottom: 78px;
+    font-size: 20px;
+  }
+}
+
+@media (max-width: 640px) and (min-height: 521px) {
   html.platform-responsive .brand-logo {
     height: 30px;
   }
@@ -1236,11 +1324,11 @@ html.platform-responsive .source-tabs {
   }
 
   html.platform-responsive .sticky-subbar {
-    padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
+    padding: 6px max(12px, var(--safe-right)) 6px max(12px, var(--safe-left));
   }
 
   html.platform-responsive .main-content {
-    padding: 12px max(12px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    padding: 12px max(12px, var(--safe-right)) max(20px, var(--safe-bottom)) max(12px, var(--safe-left));
   }
 
   html.platform-responsive .media-card,
@@ -1310,7 +1398,7 @@ html.platform-responsive .source-tabs {
   }
 }
 
-@media (max-width: 440px) {
+@media (max-width: 440px) and (min-height: 521px) {
   html.platform-responsive .media-card,
   html.platform-responsive .history-card-slot {
     width: calc(50% - 10px);

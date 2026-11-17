@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="http://cvstv.app/CvsTv" version="1.3.1" viewmodes="maximized">
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="http://cvstv.app/CvsTv" version="1.3.2" viewmodes="maximized">
   <access origin="*" subdomains="true"/>
   <tizen:application id="cvstv00001.CvsTv" package="cvstv00001" required_version="2.3"/>
   <name>CVS TV</name>
