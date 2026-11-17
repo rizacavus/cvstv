@@ -621,12 +621,27 @@ export class VideoPlayer {
       this.hls = new Hls({
         enableWorker: false,
         lowLatencyMode: false,
+        enableWebVTT: false,
       });
+      this.hls.subtitleDisplay = false;
+      this.hls.subtitleTrack = -1;
       this.hls.loadSource(stream.url);
       this.hls.attachMedia(video);
       this.hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (this.hls) {
+          this.hls.subtitleDisplay = false;
+          this.hls.subtitleTrack = -1;
+        }
+        this.disableNativeTextTracks(video);
         this.applySavedHlsAudioTrack();
         video.play().catch(() => {});
+      });
+      this.hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
+        if (this.hls) {
+          this.hls.subtitleDisplay = false;
+          this.hls.subtitleTrack = -1;
+        }
+        this.disableNativeTextTracks(video);
       });
       this.hls.on(Hls.Events.ERROR, (_evt, data) => {
         if (data.fatal) {
@@ -651,6 +666,17 @@ export class VideoPlayer {
     } else {
       video.src = stream.url;
       video.play().catch(() => {});
+    }
+
+    if (video.textTracks) {
+      this.disableNativeTextTracks(video);
+      try {
+        video.textTracks.addEventListener('addtrack', () => {
+          this.disableNativeTextTracks(video);
+        });
+      } catch {
+        // Ignore on older browsers
+      }
     }
 
     video.addEventListener('playing', () => {
@@ -961,17 +987,28 @@ export class VideoPlayer {
     });
   }
 
+  private disableNativeTextTracks(video: HTMLVideoElement): void {
+    try {
+      const tracks = video.textTracks;
+      if (!tracks) return;
+      for (let i = 0; i < tracks.length; i++) {
+        tracks[i].mode = 'disabled';
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
   private applySavedAvPlayAudioTrack(avplay: AvPlayApi): void {
     const pref = this.currentOptions.initialPreference;
-    if (!pref || !avplay.getTotalTrackInfo || !avplay.setSelectTrack) return;
-    if (pref.audioTrackIndex === undefined && !pref.audioLabel) return;
+    if (!avplay.getTotalTrackInfo || !avplay.setSelectTrack) return;
     try {
       const allTracks = avplay.getTotalTrackInfo() || [];
       const audioTracks = allTracks.filter((t) => t.type === 'AUDIO' && typeof t.index === 'number');
       if (audioTracks.length <= 1) return;
 
       let targetPos = -1;
-      if (pref.audioLabel) {
+      if (pref?.audioLabel) {
         const targetLower = pref.audioLabel.toLowerCase();
         targetPos = audioTracks.findIndex(
           (t, i) => this.parseAvPlayAudioLabel(t.extra_info, i).toLowerCase() === targetLower
@@ -979,11 +1016,21 @@ export class VideoPlayer {
       }
       if (
         targetPos < 0 &&
-        typeof pref.audioTrackIndex === 'number' &&
+        typeof pref?.audioTrackIndex === 'number' &&
         pref.audioTrackIndex >= 0 &&
         pref.audioTrackIndex < audioTracks.length
       ) {
         targetPos = pref.audioTrackIndex;
+      }
+      if (targetPos < 0 && pref?.audioTrackIndex === undefined && !pref?.audioLabel) {
+        targetPos = audioTracks.findIndex((t, i) =>
+          /türkçe|turkce|dublaj|\btr\b|\btur\b/i.test(this.parseAvPlayAudioLabel(t.extra_info, i))
+        );
+        if (targetPos >= 0 && !pref?.subtitleLabel) {
+          this.activeSubtitleIndex = -1;
+          this.activeCues = [];
+          this.refreshSubtitleOverlay();
+        }
       }
       if (targetPos >= 0) {
         this.activeAvPlayAudioPos = targetPos;
@@ -999,11 +1046,10 @@ export class VideoPlayer {
 
   private applySavedHlsAudioTrack(): void {
     const pref = this.currentOptions.initialPreference;
-    if (!pref || !this.hls || !this.hls.audioTracks || this.hls.audioTracks.length <= 1) return;
-    if (pref.audioTrackIndex === undefined && !pref.audioLabel) return;
+    if (!this.hls || !this.hls.audioTracks || this.hls.audioTracks.length <= 1) return;
     const tracks = this.hls.audioTracks;
     let targetIdx = -1;
-    if (pref.audioLabel) {
+    if (pref?.audioLabel) {
       const lower = pref.audioLabel.toLowerCase();
       targetIdx = tracks.findIndex((t) => {
         const label = (t.name || formatLanguageCode(t.lang)).toLowerCase();
@@ -1012,11 +1058,22 @@ export class VideoPlayer {
     }
     if (
       targetIdx < 0 &&
-      typeof pref.audioTrackIndex === 'number' &&
+      typeof pref?.audioTrackIndex === 'number' &&
       pref.audioTrackIndex >= 0 &&
       pref.audioTrackIndex < tracks.length
     ) {
       targetIdx = pref.audioTrackIndex;
+    }
+    if (targetIdx < 0 && pref?.audioTrackIndex === undefined && !pref?.audioLabel) {
+      targetIdx = tracks.findIndex((t) => {
+        const label = `${t.name || ''} ${t.lang || ''} ${formatLanguageCode(t.lang)}`;
+        return /türkçe|turkce|dublaj|\btr\b|\btur\b/i.test(label);
+      });
+      if (targetIdx >= 0 && !pref?.subtitleLabel) {
+        this.activeSubtitleIndex = -1;
+        this.activeCues = [];
+        this.refreshSubtitleOverlay();
+      }
     }
     if (targetIdx >= 0) {
       this.hls.audioTrack = targetIdx;

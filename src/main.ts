@@ -911,10 +911,10 @@ class CvsTvApp {
       );
       let preferredSeriesLang: 'altyazi' | 'dublaj' =
         savedMediaPref?.streamLabel &&
-        savedMediaPref.streamLabel.toLowerCase().includes('dublaj') &&
-        !savedMediaPref.streamLabel.toLowerCase().includes('altyaz')
-          ? 'dublaj'
-          : 'altyazi';
+        savedMediaPref.streamLabel.toLowerCase().includes('altyaz') &&
+        !savedMediaPref.streamLabel.toLowerCase().includes('dublaj')
+          ? 'altyazi'
+          : 'dublaj';
       let userPickedSeriesLang = false;
 
       let currentSeasonUrl =
@@ -1314,8 +1314,8 @@ class CvsTvApp {
 
       const lastWatchedEpBtn = modal.querySelector<HTMLElement>('.episode-btn.last-watched');
       const preferredMovieStreamIdx =
-        detail.streams.length > 0 && savedMediaPref
-          ? this.findPreferredStreamIndex(detail.streams, savedMediaPref)
+        detail.streams.length > 0
+          ? this.findPreferredStreamIndex(detail.streams, savedMediaPref, 'dublaj')
           : 0;
       const preferredMovieBtn =
         detail.streams.length > 0
@@ -1583,7 +1583,7 @@ class CvsTvApp {
   private findPreferredStreamIndex(
     streams: VideoStream[],
     pref?: TrackPreference | null,
-    fallbackLang: 'altyazi' | 'dublaj' = 'altyazi'
+    fallbackLang: 'altyazi' | 'dublaj' = 'dublaj'
   ): number {
     if (streams.length === 0) return 0;
     if (pref?.streamLabel) {

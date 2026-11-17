@@ -1630,3 +1630,67 @@ html.platform-touch .episode-list {
   max-height: 165px;
   margin-bottom: 10px;
 }
+
+/* Subtle touch focus/active indicators on phones & tablets (TV keeps bold D-Pad focus rings) */
+html.platform-touch .source-tab:focus,
+html.platform-touch .category-tab:focus,
+html.platform-touch .btn-secondary:focus,
+html.platform-touch .btn-primary:focus,
+html.platform-touch .season-btn:focus,
+html.platform-touch .media-card:focus,
+html.platform-touch .topbar-fav-btn:focus,
+html.platform-touch .topbar-history-btn:focus,
+html.platform-touch .detail-fav-btn:focus {
+  box-shadow: none;
+  -webkit-transform: none;
+  transform: none;
+}
+
+html.platform-touch .source-tab:focus:not(.active),
+html.platform-touch .category-tab:focus:not(.active),
+html.platform-touch .btn-secondary:focus:not(.active) {
+  background-color: #151a24;
+  color: #f1f5f9;
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+html.platform-touch .source-tab.active,
+html.platform-touch .source-tab.active:focus,
+html.platform-touch .category-tab.active,
+html.platform-touch .category-tab.active:focus,
+html.platform-touch .season-btn.active,
+html.platform-touch .season-btn.active:focus,
+html.platform-touch .topbar-fav-btn.active,
+html.platform-touch .topbar-fav-btn.active:focus,
+html.platform-touch .topbar-history-btn.active,
+html.platform-touch .topbar-history-btn.active:focus,
+html.platform-touch .detail-fav-btn.active,
+html.platform-touch .detail-fav-btn.active:focus {
+  background-color: #e50914;
+  color: #ffffff;
+  border-color: #e50914;
+  box-shadow: none;
+}
+
+html.platform-touch .btn-primary:focus {
+  background-color: #e50914;
+  border-color: #e50914;
+}
+
+html.platform-touch .media-card:focus {
+  background-color: #1b2230;
+  box-shadow: none;
+}
+
+html.platform-touch .search-box:focus {
+  background-color: #151a24;
+  border-color: rgba(255, 255, 255, 0.3);
+  box-shadow: none;
+  -webkit-transform: none;
+  transform: none;
+}
+
+html.platform-touch .search-box:focus .search-input {
+  color: #f1f5f9;
+  font-weight: 400;
+}
