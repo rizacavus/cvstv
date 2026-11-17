@@ -6,6 +6,7 @@ const DEFAULT_HTTP_UA =
 
 interface AndroidWebFetchBridge {
   fetch(reqId: string, url: string, method: string, referer: string, body: string): void;
+  getLocalProxyUrl?(): string;
 }
 
 interface PendingWebFetch {
@@ -79,6 +80,10 @@ function isNativeApp(): boolean {
 
 export function getProxyOrigin(): string | null {
   if (import.meta.env.DEV) return '';
+  if (isNativeApp()) {
+    const localProxy = getAndroidWebFetch()?.getLocalProxyUrl?.();
+    if (localProxy) return localProxy.replace(/\/+$/, '');
+  }
   const proxy = loadProxyUrl().trim().replace(/\/+$/, '');
   return proxy ? proxy : null;
 }

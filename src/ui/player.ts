@@ -411,6 +411,9 @@ export class VideoPlayer {
     if (streamUrl.includes('molystream')) {
       return 'https://dbx.molystream.org/';
     }
+    if (streamUrl.includes('vidpapi') || streamUrl.includes('moliy')) {
+      return 'https://vidpapi.xyz/';
+    }
     return fallbackReferer;
   }
 
@@ -489,7 +492,9 @@ export class VideoPlayer {
     const needsProxy =
       import.meta.env.DEV ||
       stream.url.includes('molystream') ||
-      stream.url.includes('rapidvid');
+      stream.url.includes('rapidvid') ||
+      stream.url.includes('vidpapi') ||
+      stream.url.includes('moliy');
     if (!needsProxy) {
       return stream;
     }
@@ -603,7 +608,7 @@ export class VideoPlayer {
 
     this.container.innerHTML = `
       <div class="player-wrapper">
-        <video id="tv-video" class="player-video" autoplay playsinline></video>
+        <video id="tv-video" class="player-video" autoplay playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs="></video>
         ${this.renderOsdMarkup(title)}
       </div>
     `;

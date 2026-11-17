@@ -17,6 +17,13 @@
             );
           }
           document.documentElement.classList.add('platform-responsive');
+          var isTouch =
+            'ontouchstart' in window ||
+            (navigator.maxTouchPoints && navigator.maxTouchPoints > 0) ||
+            (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+          if (isTouch) {
+            document.documentElement.classList.add('platform-touch');
+          }
         }
       })();
     </script>

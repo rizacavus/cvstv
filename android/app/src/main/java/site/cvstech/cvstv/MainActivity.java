@@ -23,13 +23,36 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URI;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.LinkedList;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Queue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
+    private static final String DEFAULT_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
     private int safeTopPx = 0;
     private int safeRightPx = 0;
     private int safeBottomPx = 0;
@@ -39,6 +62,11 @@ public class MainActivity extends BridgeActivity {
     private WebView fetcherWebView;
     private final Queue<FetchJob> fetchQueue = new LinkedList<>();
     private FetchJob activeFetchJob = null;
+
+    private ServerSocket proxyServer;
+    private volatile int localProxyPort = 0;
+    private volatile boolean proxyRunning = false;
+    private final ExecutorService proxyPool = Executors.newCachedThreadPool();
 
     private static final class FetchJob {
         final String reqId;
@@ -63,6 +91,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        startLocalProxy();
         configureEdgeToEdge();
         applySystemBarsForOrientation();
 
@@ -91,6 +120,19 @@ public class MainActivity extends BridgeActivity {
             return WindowInsetsCompat.CONSUMED;
         });
         ViewCompat.requestApplyInsets(decorView);
+    }
+
+    @Override
+    public void onDestroy() {
+        proxyRunning = false;
+        if (proxyServer != null) {
+            try {
+                proxyServer.close();
+            } catch (IOException ignored) {
+            }
+        }
+        proxyPool.shutdownNow();
+        super.onDestroy();
     }
 
     @Override
@@ -171,6 +213,255 @@ public class MainActivity extends BridgeActivity {
                 + "r.style.setProperty('--safe-left','" + safeLeftPx + "px');"
                 + "}";
         webView.post(() -> webView.evaluateJavascript(js, null));
+    }
+
+    private void startLocalProxy() {
+        try {
+            proxyServer = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+            localProxyPort = proxyServer.getLocalPort();
+            proxyRunning = true;
+            Thread acceptThread = new Thread(() -> {
+                while (proxyRunning && proxyServer != null && !proxyServer.isClosed()) {
+                    try {
+                        final Socket client = proxyServer.accept();
+                        proxyPool.execute(() -> handleProxyClient(client));
+                    } catch (IOException ignored) {
+                        break;
+                    }
+                }
+            }, "cvs-local-hls-proxy");
+            acceptThread.setDaemon(true);
+            acceptThread.start();
+        } catch (IOException ignored) {
+            localProxyPort = 0;
+        }
+    }
+
+    private void handleProxyClient(Socket client) {
+        try (Socket sock = client) {
+            sock.setSoTimeout(30000);
+            BufferedReader reader = new BufferedReader(
+                new InputStreamReader(sock.getInputStream(), StandardCharsets.ISO_8859_1)
+            );
+            OutputStream out = sock.getOutputStream();
+
+            String requestLine = reader.readLine();
+            if (requestLine == null || requestLine.isEmpty()) return;
+            String[] parts = requestLine.split(" ");
+            if (parts.length < 2) return;
+            String method = parts[0].toUpperCase(Locale.ROOT);
+            String rawTarget = parts[1];
+
+            String rangeHeader = null;
+            String line;
+            while ((line = reader.readLine()) != null && !line.isEmpty()) {
+                int colon = line.indexOf(':');
+                if (colon > 0) {
+                    String name = line.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+                    if ("range".equals(name)) {
+                        rangeHeader = line.substring(colon + 1).trim();
+                    }
+                }
+            }
+
+            if ("OPTIONS".equals(method)) {
+                writeSimpleResponse(out, 204, "text/plain", new byte[0]);
+                return;
+            }
+
+            Uri reqUri = Uri.parse("http://127.0.0.1" + rawTarget);
+            String targetUrl = reqUri.getQueryParameter("url");
+            String referer = reqUri.getQueryParameter("referer");
+            if (targetUrl == null || (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://"))) {
+                writeSimpleResponse(out, 400, "text/plain", "Missing url".getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+
+            HttpURLConnection conn = openWithRedirects(targetUrl, referer, rangeHeader);
+            int status = conn.getResponseCode();
+            String finalUrl = conn.getURL().toString();
+            String contentType = conn.getContentType();
+            if (contentType == null) contentType = "application/octet-stream";
+
+            InputStream rawStream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            if (rawStream == null) {
+                writeSimpleResponse(out, status, "text/plain", new byte[0]);
+                return;
+            }
+
+            String encoding = conn.getContentEncoding();
+            InputStream bodyStream =
+                encoding != null && encoding.toLowerCase(Locale.ROOT).contains("gzip")
+                    ? new GZIPInputStream(rawStream)
+                    : rawStream;
+
+            String lowerUrl = finalUrl.toLowerCase(Locale.ROOT);
+            String lowerCt = contentType.toLowerCase(Locale.ROOT);
+            boolean isPlaylist =
+                status >= 200
+                    && status < 300
+                    && (lowerCt.contains("mpegurl")
+                        || lowerUrl.contains(".m3u8")
+                        || lowerUrl.contains("master.txt"));
+
+            if (isPlaylist) {
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] tmp = new byte[8192];
+                int n;
+                while ((n = bodyStream.read(tmp)) != -1) {
+                    buf.write(tmp, 0, n);
+                }
+                bodyStream.close();
+                conn.disconnect();
+
+                String playlist = new String(buf.toByteArray(), StandardCharsets.UTF_8);
+                String proxyOrigin = "http://127.0.0.1:" + localProxyPort;
+                String rewritten = rewriteM3u8Playlist(playlist, finalUrl, proxyOrigin, referer);
+                byte[] outBytes = rewritten.getBytes(StandardCharsets.UTF_8);
+                writeSimpleResponse(out, 200, "application/vnd.apple.mpegurl; charset=utf-8", outBytes);
+                return;
+            }
+
+            StringBuilder headers = new StringBuilder();
+            headers.append("HTTP/1.1 ").append(status).append(" OK\r\n");
+            headers.append("Access-Control-Allow-Origin: *\r\n");
+            headers.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n");
+            headers.append("Access-Control-Allow-Headers: *\r\n");
+            headers.append("Content-Type: ").append(contentType).append("\r\n");
+            String contentRange = conn.getHeaderField("Content-Range");
+            if (contentRange != null) {
+                headers.append("Content-Range: ").append(contentRange).append("\r\n");
+            }
+            String acceptRanges = conn.getHeaderField("Accept-Ranges");
+            if (acceptRanges != null) {
+                headers.append("Accept-Ranges: ").append(acceptRanges).append("\r\n");
+            }
+            long contentLen = conn.getContentLengthLong();
+            if (contentLen >= 0) {
+                headers.append("Content-Length: ").append(contentLen).append("\r\n");
+            }
+            headers.append("Connection: close\r\n\r\n");
+            out.write(headers.toString().getBytes(StandardCharsets.ISO_8859_1));
+
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = bodyStream.read(buffer)) != -1) {
+                out.write(buffer, 0, read);
+            }
+            out.flush();
+            bodyStream.close();
+            conn.disconnect();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private HttpURLConnection openWithRedirects(String urlStr, String referer, String rangeHeader)
+        throws IOException {
+        String current = urlStr;
+        for (int i = 0; i < 6; i++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(25000);
+            conn.setRequestProperty("User-Agent", DEFAULT_UA);
+            conn.setRequestProperty("Accept", "*/*");
+            conn.setRequestProperty("Accept-Encoding", "identity");
+            if (referer != null && !referer.isEmpty()) {
+                conn.setRequestProperty("Referer", referer);
+                String refOrigin = extractOrigin(referer);
+                if (!refOrigin.isEmpty()) {
+                    conn.setRequestProperty("Origin", refOrigin);
+                }
+            }
+            if (rangeHeader != null && !rangeHeader.isEmpty()) {
+                conn.setRequestProperty("Range", rangeHeader);
+            }
+            int code = conn.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.isEmpty()) return conn;
+                current = URI.create(current).resolve(loc).toString();
+                continue;
+            }
+            return conn;
+        }
+        throw new IOException("Too many redirects");
+    }
+
+    private String rewriteM3u8Playlist(
+        String content,
+        String baseUrl,
+        String proxyOrigin,
+        String referer
+    ) {
+        URI baseUri = URI.create(baseUrl);
+        String refParam = "";
+        if (referer != null && !referer.isEmpty()) {
+            try {
+                refParam = "&referer=" + URLEncoder.encode(referer, "UTF-8");
+            } catch (Exception ignored) {
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        String[] lines = content.split("\\r?\\n");
+        boolean skipNextUri = false;
+        Pattern uriAttrPattern = Pattern.compile("URI=\"([^\"]+)\"");
+
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) {
+                sb.append(line).append('\n');
+                continue;
+            }
+            if (skipNextUri) {
+                skipNextUri = false;
+                if (!trimmed.startsWith("#")) continue;
+            }
+            if (trimmed.startsWith("#EXT-X-STREAM-INF:") && trimmed.toLowerCase(Locale.ROOT).contains("av01.")) {
+                skipNextUri = true;
+                continue;
+            }
+            if (trimmed.startsWith("#")) {
+                Matcher m = uriAttrPattern.matcher(line);
+                StringBuffer lineBuf = new StringBuffer();
+                while (m.find()) {
+                    String proxied = toProxyHlsUrl(baseUri, m.group(1), proxyOrigin, refParam);
+                    m.appendReplacement(lineBuf, Matcher.quoteReplacement("URI=\"" + proxied + "\""));
+                }
+                m.appendTail(lineBuf);
+                sb.append(lineBuf).append('\n');
+            } else {
+                sb.append(toProxyHlsUrl(baseUri, trimmed, proxyOrigin, refParam)).append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
+    private String toProxyHlsUrl(URI baseUri, String rawUri, String proxyOrigin, String refParam) {
+        try {
+            String abs = baseUri.resolve(rawUri).toString();
+            return proxyOrigin + "/__hls?url=" + URLEncoder.encode(abs, "UTF-8") + refParam;
+        } catch (Exception e) {
+            return rawUri;
+        }
+    }
+
+    private void writeSimpleResponse(OutputStream out, int status, String contentType, byte[] body)
+        throws IOException {
+        StringBuilder headers = new StringBuilder();
+        headers.append("HTTP/1.1 ").append(status).append(" OK\r\n");
+        headers.append("Access-Control-Allow-Origin: *\r\n");
+        headers.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n");
+        headers.append("Access-Control-Allow-Headers: *\r\n");
+        headers.append("Content-Type: ").append(contentType).append("\r\n");
+        headers.append("Content-Length: ").append(body.length).append("\r\n");
+        headers.append("Connection: close\r\n\r\n");
+        out.write(headers.toString().getBytes(StandardCharsets.ISO_8859_1));
+        if (body.length > 0) {
+            out.write(body);
+        }
+        out.flush();
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -342,6 +633,11 @@ public class MainActivity extends BridgeActivity {
     }
 
     private class AndroidWebFetchBridge {
+        @JavascriptInterface
+        public String getLocalProxyUrl() {
+            return localProxyPort > 0 ? "http://127.0.0.1:" + localProxyPort : "";
+        }
+
         @JavascriptInterface
         public void fetch(
             final String reqId,

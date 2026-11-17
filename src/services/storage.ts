@@ -6,6 +6,7 @@ const STORAGE_KEYS = {
   PROXY_URL: 'cvstv_proxy_url_v3',
   WATCH_PROGRESS: 'cvstv_watch_progress_v1',
   WATCH_HISTORY: 'cvstv_watch_history_v1',
+  FAVORITES: 'cvstv_favorites_v1',
   TRACK_PREFS: 'cvstv_track_prefs_v1',
 };
 
@@ -34,6 +35,13 @@ export interface WatchHistoryEntry {
   positionSec: number;
   durationSec: number;
   updatedAt: number;
+}
+
+export interface FavoriteEntry {
+  key: string;
+  sourceId: string;
+  item: MediaItem;
+  addedAt: number;
 }
 
 export function normalizeMediaKey(mediaId: string): string {
@@ -190,6 +198,58 @@ export function removeWatchHistoryEntry(itemIdOrKey: string): void {
       (entry) => entry.key !== itemIdOrKey && entry.key !== normalized
     );
     localStorage.setItem(STORAGE_KEYS.WATCH_HISTORY, JSON.stringify(list));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadFavorites(): FavoriteEntry[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.FAVORITES);
+    if (!raw) return [];
+    const list = JSON.parse(raw) as FavoriteEntry[];
+    return list.sort((a, b) => b.addedAt - a.addedAt);
+  } catch {
+    return [];
+  }
+}
+
+export function isFavorite(itemId: string): boolean {
+  if (!itemId) return false;
+  const key = normalizeMediaKey(itemId);
+  return loadFavorites().some((entry) => entry.key === key);
+}
+
+export function toggleFavorite(sourceId: string, item: MediaItem): boolean {
+  if (!item || !item.id) return false;
+  try {
+    const key = normalizeMediaKey(item.id);
+    const current = loadFavorites();
+    const exists = current.some((entry) => entry.key === key);
+    if (exists) {
+      const next = current.filter((entry) => entry.key !== key);
+      localStorage.setItem(STORAGE_KEYS.FAVORITES, JSON.stringify(next));
+      return false;
+    }
+    const next: FavoriteEntry[] = [
+      { key, sourceId, item, addedAt: Date.now() },
+      ...current,
+    ];
+    localStorage.setItem(STORAGE_KEYS.FAVORITES, JSON.stringify(next.slice(0, 120)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function removeFavorite(itemIdOrKey: string): void {
+  if (!itemIdOrKey) return;
+  try {
+    const normalized = normalizeMediaKey(itemIdOrKey);
+    const next = loadFavorites().filter(
+      (entry) => entry.key !== itemIdOrKey && entry.key !== normalized
+    );
+    localStorage.setItem(STORAGE_KEYS.FAVORITES, JSON.stringify(next));
   } catch {
     // Ignore
   }

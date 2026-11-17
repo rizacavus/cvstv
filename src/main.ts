@@ -2,20 +2,25 @@ import './style.css';
 import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import {
+  FavoriteEntry,
   TrackPreference,
   WatchHistoryEntry,
   getWatchHistoryEntry,
+  isFavorite,
+  loadFavorites,
   loadProxyUrl,
   loadSavedSources,
   loadTrackPreference,
   loadWatchHistory,
   loadWatchProgress,
   normalizeMediaKey,
+  removeFavorite,
   removeWatchHistoryEntry,
   saveProxyUrl,
   saveSources,
   saveTrackPreference,
   saveWatchHistoryEntry,
+  toggleFavorite,
   updateWatchHistoryProgress,
   updateWatchHistoryTrackPref,
 } from './services/storage';
@@ -30,8 +35,9 @@ class CvsTvApp {
   private activeCategoryId = 'all';
   private activeCategoryPath = '';
   private activeSearchQuery = '';
-  private isHistoryView = false;
+  private viewMode: 'browse' | 'history' | 'favorites' = 'browse';
   private historyEntries: WatchHistoryEntry[] = [];
+  private favoriteEntries: FavoriteEntry[] = [];
   private items: MediaItem[] = [];
   private isLoading = false;
   private isLoadingMore = false;
@@ -69,7 +75,18 @@ class CvsTvApp {
             <input type="search" id="search-input" class="search-input" placeholder="Film veya dizi ara (OK)..." />
           </form>
           <button id="clear-search-btn" class="btn-secondary hidden" data-focusable="true">Temizle</button>
-          <button id="history-btn" class="source-tab history-tab" data-source-id="__history__" data-focusable="true">Geçmiş</button>
+          <button id="favorites-btn" class="btn-secondary btn-icon topbar-fav-btn" aria-label="Favoriler" title="Favoriler" data-focusable="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+            </svg>
+          </button>
+          <button id="history-btn" class="btn-secondary btn-icon topbar-history-btn" aria-label="Geçmiş" title="Geçmiş" data-focusable="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+              <path d="M3 3v5h5"></path>
+              <path d="M12 7v5l3 2"></path>
+            </svg>
+          </button>
           <button id="settings-btn" class="btn-secondary btn-icon" aria-label="Ayarlar" title="Ayarlar" data-focusable="true">
             <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="3"></circle>
@@ -93,8 +110,10 @@ class CvsTvApp {
 
     const playerEl = document.querySelector<HTMLElement>('#player-overlay')!;
     this.player = new VideoPlayer(playerEl, () => {
-      if (this.isHistoryView) {
+      if (this.viewMode === 'history') {
         this.historyEntries = loadWatchHistory();
+      } else if (this.viewMode === 'favorites') {
+        this.favoriteEntries = loadFavorites();
       }
       const openModal = document.querySelector('#detail-modal:not(.hidden)');
       if (openModal) {
@@ -108,7 +127,7 @@ class CvsTvApp {
         }
         this.navigator.focusFirst(openModal);
       } else {
-        if (this.isHistoryView) {
+        if (this.viewMode !== 'browse') {
           this.renderCategoryBar();
           this.renderGrid();
         }
@@ -186,8 +205,11 @@ class CvsTvApp {
       this.clearSearch();
     });
 
+    const favoritesBtn = document.querySelector('#favorites-btn') as HTMLButtonElement | null;
+    favoritesBtn?.addEventListener('click', () => this.openCollectionTab('favorites'));
+
     const historyBtn = document.querySelector('#history-btn') as HTMLButtonElement | null;
-    historyBtn?.addEventListener('click', () => this.openHistoryTab());
+    historyBtn?.addEventListener('click', () => this.openCollectionTab('history'));
 
     settingsBtn.addEventListener('click', () => this.openSettingsModal());
 
@@ -229,8 +251,8 @@ class CvsTvApp {
           this.clearSearch();
           return;
         }
-        if (this.isHistoryView) {
-          this.isHistoryView = false;
+        if (this.viewMode !== 'browse') {
+          this.viewMode = 'browse';
           this.resetActiveCategoryToFirst();
           this.renderSourceTabs();
           this.renderCategoryBar();
@@ -274,15 +296,20 @@ class CvsTvApp {
     }
   }
 
-  private openHistoryTab(): void {
-    if (this.isHistoryView) return;
-    this.isHistoryView = true;
+  private openCollectionTab(mode: 'history' | 'favorites'): void {
+    if (this.viewMode === mode) return;
+    this.viewMode = mode;
     this.activeSearchQuery = '';
     const searchInput = document.querySelector<HTMLInputElement>('#search-input');
     if (searchInput) searchInput.value = '';
-    this.historyEntries = loadWatchHistory();
+    if (mode === 'history') {
+      this.historyEntries = loadWatchHistory();
+    } else {
+      this.favoriteEntries = loadFavorites();
+    }
     this.renderSourceTabs();
-    document.querySelector<HTMLElement>('#history-btn')?.focus();
+    const targetBtnId = mode === 'history' ? '#history-btn' : '#favorites-btn';
+    document.querySelector<HTMLElement>(targetBtnId)?.focus();
     this.renderCategoryBar();
     this.updateSearchUi();
     this.renderGrid('source');
@@ -294,7 +321,7 @@ class CvsTvApp {
       .map(
         (s) => `
         <button
-          class="source-tab ${!this.isHistoryView && s.id === this.activeSourceId ? 'active' : ''}"
+          class="source-tab ${this.viewMode === 'browse' && s.id === this.activeSourceId ? 'active' : ''}"
           data-source-id="${s.id}"
           data-focusable="true"
         >${s.name}</button>
@@ -303,14 +330,16 @@ class CvsTvApp {
       .join('');
     tabsEl.innerHTML = sourceButtonsHtml;
 
+    const favoritesBtn = document.querySelector('#favorites-btn');
+    favoritesBtn?.classList.toggle('active', this.viewMode === 'favorites');
     const historyBtn = document.querySelector('#history-btn');
-    historyBtn?.classList.toggle('active', this.isHistoryView);
+    historyBtn?.classList.toggle('active', this.viewMode === 'history');
 
     tabsEl.querySelectorAll<HTMLButtonElement>('.source-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.sourceId!;
-        if (this.isHistoryView || id !== this.activeSourceId) {
-          this.isHistoryView = false;
+        if (this.viewMode !== 'browse' || id !== this.activeSourceId) {
+          this.viewMode = 'browse';
           this.activeSourceId = id;
           this.resetActiveCategoryToFirst();
           this.activeSearchQuery = '';
@@ -330,10 +359,19 @@ class CvsTvApp {
     const barEl = document.querySelector('#category-bar');
     if (!barEl) return;
 
-    if (this.isHistoryView) {
+    if (this.viewMode === 'history') {
       barEl.innerHTML = `
         <div class="history-header-bar">
           <span class="history-title">İzleme Geçmişi (${this.historyEntries.length})</span>
+        </div>
+      `;
+      return;
+    }
+
+    if (this.viewMode === 'favorites') {
+      barEl.innerHTML = `
+        <div class="history-header-bar">
+          <span class="history-title">Favoriler (${this.favoriteEntries.length})</span>
         </div>
       `;
       return;
@@ -384,9 +422,12 @@ class CvsTvApp {
       clearBtn?.classList.remove('hidden');
       if (summaryEl) {
         summaryEl.classList.remove('hidden');
-        const count = this.isHistoryView
-          ? this.getFilteredHistoryEntries().length
-          : this.items.length;
+        const count =
+          this.viewMode === 'history'
+            ? this.filterCollectionEntries(this.historyEntries).length
+            : this.viewMode === 'favorites'
+              ? this.filterCollectionEntries(this.favoriteEntries).length
+              : this.items.length;
         summaryEl.textContent = this.isLoading
           ? `"${this.activeSearchQuery}" sitede aranıyor...`
           : `"${this.activeSearchQuery}" için ${count} sonuç`;
@@ -397,17 +438,17 @@ class CvsTvApp {
     }
   }
 
-  private getFilteredHistoryEntries(): WatchHistoryEntry[] {
-    if (!this.activeSearchQuery) return this.historyEntries;
+  private filterCollectionEntries<T extends { item: MediaItem }>(entries: T[]): T[] {
+    if (!this.activeSearchQuery) return entries;
     const q = this.activeSearchQuery.toLowerCase();
-    return this.historyEntries.filter((entry) => entry.item.title.toLowerCase().indexOf(q) !== -1);
+    return entries.filter((entry) => entry.item.title.toLowerCase().indexOf(q) !== -1);
   }
 
   private clearSearch(): void {
     this.activeSearchQuery = '';
     this.renderCategoryBar();
     this.updateSearchUi();
-    if (this.isHistoryView) {
+    if (this.viewMode !== 'browse') {
       this.renderGrid();
       return;
     }
@@ -417,7 +458,7 @@ class CvsTvApp {
   private updateLoadMoreUi(): void {
     const el = document.querySelector('#grid-load-more');
     if (!el) return;
-    if (!this.isHistoryView && !this.activeSearchQuery && this.isLoadingMore) {
+    if (this.viewMode === 'browse' && !this.activeSearchQuery && this.isLoadingMore) {
       el.textContent = 'Sonraki sayfa yükleniyor...';
       el.classList.remove('hidden');
     } else {
@@ -431,11 +472,19 @@ class CvsTvApp {
     const gen = this.loadGeneration;
     this.currentPage = 1;
     this.isLoadingMore = false;
-    this.hasMorePages = !this.isHistoryView;
+    this.hasMorePages = this.viewMode === 'browse';
     this.updateLoadMoreUi();
 
-    if (this.isHistoryView) {
+    if (this.viewMode === 'history') {
       this.historyEntries = loadWatchHistory();
+      this.renderCategoryBar();
+      this.updateSearchUi();
+      this.renderGrid(focusMode);
+      return;
+    }
+
+    if (this.viewMode === 'favorites') {
+      this.favoriteEntries = loadFavorites();
       this.renderCategoryBar();
       this.updateSearchUi();
       this.renderGrid(focusMode);
@@ -477,7 +526,7 @@ class CvsTvApp {
       this.isLoading ||
       this.isLoadingMore ||
       !this.hasMorePages ||
-      this.isHistoryView ||
+      this.viewMode !== 'browse' ||
       this.activeSearchQuery
     ) {
       return;
@@ -529,7 +578,7 @@ class CvsTvApp {
     this.hasMorePages = false;
     this.updateLoadMoreUi();
 
-    if (this.isHistoryView) {
+    if (this.viewMode !== 'browse') {
       this.activeSearchQuery = query;
       this.updateSearchUi();
       this.renderGrid();
@@ -601,7 +650,9 @@ class CvsTvApp {
 
   private applyFocusMode(focusMode: 'grid' | 'category' | 'source', gridEl: Element): void {
     if (focusMode === 'source') {
-      const activeSource = document.querySelector<HTMLElement>('.topbar .source-tab.active');
+      const activeSource = document.querySelector<HTMLElement>(
+        '.topbar .source-tab.active, .topbar .topbar-fav-btn.active, .topbar .topbar-history-btn.active'
+      );
       if (activeSource && (!document.activeElement || document.activeElement === document.body)) {
         activeSource.focus();
       }
@@ -623,8 +674,8 @@ class CvsTvApp {
 
   private renderGrid(focusMode: 'grid' | 'category' | 'source' = 'grid'): void {
     const gridEl = document.querySelector('#media-grid')!;
-    if (this.isHistoryView) {
-      const entries = this.getFilteredHistoryEntries();
+    if (this.viewMode === 'history') {
+      const entries = this.filterCollectionEntries(this.historyEntries);
       if (entries.length === 0) {
         gridEl.innerHTML = `
           <div class="empty-state">
@@ -692,7 +743,83 @@ class CvsTvApp {
             const nextCard = remainingCards[Math.min(removedIdx, remainingCards.length - 1)];
             nextCard?.focus();
           } else {
-            document.querySelector<HTMLElement>('.source-tab[data-source-id="__history__"]')?.focus();
+            document.querySelector<HTMLElement>('#history-btn')?.focus();
+          }
+        });
+      });
+
+      this.applyFocusMode(focusMode, gridEl);
+      return;
+    }
+
+    if (this.viewMode === 'favorites') {
+      const entries = this.filterCollectionEntries(this.favoriteEntries);
+      if (entries.length === 0) {
+        gridEl.innerHTML = `
+          <div class="empty-state">
+            ${
+              this.activeSearchQuery
+                ? `"${this.activeSearchQuery}" için favorilerde sonuç bulunamadı.`
+                : 'Henüz favori eklenmedi. Film veya dizi tanıtım kartındaki kalp düğmesiyle favorilere ekleyebilirsiniz.'
+            }
+          </div>
+        `;
+        this.applyFocusMode(focusMode, gridEl);
+        return;
+      }
+
+      gridEl.innerHTML = entries
+        .map((entry, idx) => {
+          const sourceObj = this.sources.find((s) => s.id === entry.sourceId);
+          const sourceLabel = sourceObj ? sourceObj.name : entry.sourceId;
+          const meta = [entry.item.year, entry.item.rating ? `IMDb ${entry.item.rating}` : '']
+            .filter(Boolean)
+            .join(' • ');
+          return `
+            <div class="history-card-slot">
+              <div role="button" tabindex="0" class="media-card" data-fav-index="${idx}" data-history-key="${entry.key}" data-focusable="true">
+                <div class="media-poster-wrap">
+                  <img class="media-poster" src="${entry.item.poster}" alt="${entry.item.title}" />
+                  <span class="media-badge">${sourceLabel}</span>
+                </div>
+                <div class="media-info">
+                  <div class="media-title">${entry.item.title}</div>
+                  <div class="media-meta">${meta}</div>
+                </div>
+              </div>
+              <button class="btn-secondary history-remove-btn" data-fav-remove-index="${idx}" data-fav-remove-key="${entry.key}" data-focusable="true">Favoriden Çıkar</button>
+            </div>
+          `;
+        })
+        .join('');
+
+      gridEl.querySelectorAll<HTMLElement>('.media-card').forEach((card) => {
+        card.addEventListener('click', () => {
+          this.lastFocusedCard = card;
+          const idx = Number(card.dataset.favIndex);
+          const entry = entries[idx];
+          if (entry) {
+            this.openDetailModal(entry.item, undefined, entry.sourceId);
+          }
+        });
+      });
+
+      gridEl.querySelectorAll<HTMLButtonElement>('.history-remove-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.favRemoveKey;
+          const removedIdx = Number(btn.dataset.favRemoveIndex || 0);
+          if (!key) return;
+          removeFavorite(key);
+          this.favoriteEntries = loadFavorites();
+          this.renderCategoryBar();
+          this.updateSearchUi();
+          this.renderGrid();
+          const remainingCards = gridEl.querySelectorAll<HTMLElement>('.media-card');
+          if (remainingCards.length > 0) {
+            const nextCard = remainingCards[Math.min(removedIdx, remainingCards.length - 1)];
+            nextCard?.focus();
+          } else {
+            document.querySelector<HTMLElement>('#favorites-btn')?.focus();
           }
         });
       });
@@ -768,9 +895,10 @@ class CvsTvApp {
       return;
     }
 
-    const targetItem = historyEntry
-      ? { ...item, url: this.rewriteUrlToBase(item.url, source.baseUrl) }
-      : item;
+    const targetItem =
+      historyEntry || overrideSourceId
+        ? { ...item, url: this.rewriteUrlToBase(item.url, source.baseUrl) }
+        : item;
 
     try {
       const detail = await adapter.fetchDetail(source.baseUrl, targetItem);
@@ -919,11 +1047,25 @@ class CvsTvApp {
         ? `<div class="episode-list" id="episode-list">${renderEpisodesMarkup(currentEpisodes)}</div><div class="detail-desc hidden" id="episode-status"></div>`
         : '';
 
+      const isFav = isFavorite(detail.id) || isFavorite(targetItem.id);
       modal.innerHTML = `
         <div class="modal-card">
           <div class="modal-header">
             <h2>${detail.title}</h2>
-            <button class="btn-secondary" id="detail-close-btn" data-focusable="true">Kapat</button>
+            <div class="modal-header-actions">
+              <button
+                class="btn-secondary btn-icon detail-fav-btn ${isFav ? 'active' : ''}"
+                id="detail-fav-btn"
+                aria-label="${isFav ? 'Favorilerden çıkar' : 'Favorilere ekle'}"
+                title="${isFav ? 'Favorilerden çıkar' : 'Favorilere ekle'}"
+                data-focusable="true"
+              >
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+                </svg>
+              </button>
+              <button class="btn-secondary" id="detail-close-btn" data-focusable="true">Kapat</button>
+            </div>
           </div>
           <div class="detail-layout">
             <img class="detail-poster" src="${detail.poster}" alt="${detail.title}" />
@@ -950,6 +1092,15 @@ class CvsTvApp {
         year: detail.year,
         rating: detail.rating,
         quality: detail.quality,
+      });
+
+      const detailFavBtn = modal.querySelector<HTMLButtonElement>('#detail-fav-btn');
+      detailFavBtn?.addEventListener('click', () => {
+        const nowFav = toggleFavorite(source.id, buildHistoryItem());
+        detailFavBtn.classList.toggle('active', nowFav);
+        const label = nowFav ? 'Favorilerden çıkar' : 'Favorilere ekle';
+        detailFavBtn.setAttribute('aria-label', label);
+        detailFavBtn.setAttribute('title', label);
       });
 
       modal.querySelectorAll<HTMLButtonElement>('#series-lang-pref .lang-btn').forEach((lBtn) => {
@@ -1390,9 +1541,13 @@ class CvsTvApp {
   private closeModals(): void {
     document.querySelector('#detail-modal')?.classList.add('hidden');
     document.querySelector('#settings-modal')?.classList.add('hidden');
-    if (this.isHistoryView) {
+    if (this.viewMode !== 'browse') {
       const prevKey = this.lastFocusedCard?.dataset.historyKey;
-      this.historyEntries = loadWatchHistory();
+      if (this.viewMode === 'history') {
+        this.historyEntries = loadWatchHistory();
+      } else {
+        this.favoriteEntries = loadFavorites();
+      }
       this.renderCategoryBar();
       this.renderGrid();
       if (prevKey) {
