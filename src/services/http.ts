@@ -4,6 +4,71 @@ import { loadProxyUrl } from './storage';
 const DEFAULT_HTTP_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
+interface AndroidWebFetchBridge {
+  fetch(reqId: string, url: string, method: string, referer: string, body: string): void;
+}
+
+interface PendingWebFetch {
+  resolve: (text: string) => void;
+  reject: (err: Error) => void;
+  timer: number;
+}
+
+const pendingWebFetches = new Map<string, PendingWebFetch>();
+let webFetchCounter = 0;
+
+function ensureWebFetchCallback(): void {
+  const w = window as unknown as {
+    __androidWebFetchDone?: (reqId: string, status: number, text: string) => void;
+  };
+  if (!w.__androidWebFetchDone) {
+    w.__androidWebFetchDone = (reqId: string, status: number, text: string) => {
+      const pending = pendingWebFetches.get(reqId);
+      if (!pending) return;
+      pendingWebFetches.delete(reqId);
+      window.clearTimeout(pending.timer);
+      if (status >= 200 && status < 300) {
+        pending.resolve(text);
+      } else {
+        pending.reject(new Error(status > 0 ? `HTTP ${status}` : text || 'WebFetch failed'));
+      }
+    };
+  }
+}
+
+function getAndroidWebFetch(): AndroidWebFetchBridge | null {
+  try {
+    const w = window as unknown as { AndroidWebFetch?: AndroidWebFetchBridge };
+    return w.AndroidWebFetch || null;
+  } catch {
+    return null;
+  }
+}
+
+function androidWebFetchRequest(
+  url: string,
+  method: 'GET' | 'POST',
+  referer = '',
+  body = ''
+): Promise<string> {
+  const bridge = getAndroidWebFetch();
+  if (!bridge) {
+    return Promise.reject(new Error('AndroidWebFetch unavailable'));
+  }
+  ensureWebFetchCallback();
+  const reqId = `wf_${Date.now()}_${++webFetchCounter}`;
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      if (pendingWebFetches.has(reqId)) {
+        pendingWebFetches.delete(reqId);
+        reject(new Error('WebView bağlantı zaman aşımına uğradı'));
+      }
+    }, 28000);
+    pendingWebFetches.set(reqId, { resolve, reject, timer });
+    bridge.fetch(reqId, url, method, referer, body);
+  });
+}
+
 function isNativeApp(): boolean {
   try {
     return Capacitor.isNativePlatform();
@@ -105,6 +170,20 @@ export async function fetchText(url: string, referer?: string): Promise<string> 
     try {
       return await nativeHttpRequest(url, 'GET', nativeHeaders);
     } catch (nativeErr) {
+      if (getAndroidWebFetch()) {
+        try {
+          return await androidWebFetchRequest(url, 'GET', referer || '', '');
+        } catch (wfErr) {
+          if (proxyOrigin !== null && !url.includes('dizibox')) {
+            try {
+              return await doGetText(buildProxyUrl());
+            } catch {
+              // Keep WebView/native error instead of proxy 404/502
+            }
+          }
+          throw wfErr;
+        }
+      }
       if (proxyOrigin !== null && !url.includes('dizibox')) {
         return doGetText(buildProxyUrl());
       }
@@ -134,16 +213,23 @@ export async function fetchText(url: string, referer?: string): Promise<string> 
 
 export async function postFormText(url: string, body: string): Promise<string> {
   if (isNativeApp()) {
-    return nativeHttpRequest(
-      url,
-      'POST',
-      {
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-        'X-Requested-With': 'XMLHttpRequest',
-        'User-Agent': DEFAULT_HTTP_UA,
-      },
-      body
-    );
+    try {
+      return await nativeHttpRequest(
+        url,
+        'POST',
+        {
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'X-Requested-With': 'XMLHttpRequest',
+          'User-Agent': DEFAULT_HTTP_UA,
+        },
+        body
+      );
+    } catch (nativeErr) {
+      if (getAndroidWebFetch()) {
+        return androidWebFetchRequest(url, 'POST', '', body);
+      }
+      throw nativeErr;
+    }
   }
   const response = await fetchWithTimeout(url, {
     method: 'POST',

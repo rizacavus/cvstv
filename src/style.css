@@ -1235,7 +1235,7 @@ html.platform-responsive .source-tabs {
   }
 
   html.platform-responsive .brand-logo {
-    height: 28px;
+    height: 26px;
   }
 
   html.platform-responsive .source-tabs {
@@ -1251,32 +1251,12 @@ html.platform-responsive .source-tabs {
     display: none;
   }
 
-  html.platform-responsive .source-tab {
-    padding: 6px 11px;
-    font-size: 13px;
-    margin-right: 6px;
-  }
-
   html.platform-responsive .search-input {
-    width: 130px;
-    padding: 5px 8px;
-    font-size: 13px;
-  }
-
-  html.platform-responsive .topbar-actions .source-tab,
-  html.platform-responsive .topbar-actions .btn-secondary {
-    padding: 6px 10px;
-    font-size: 13px;
-    margin-right: 6px;
+    width: 120px;
   }
 
   html.platform-responsive .sticky-subbar {
     padding: 4px max(14px, var(--safe-right)) 4px max(14px, var(--safe-left));
-  }
-
-  html.platform-responsive .category-tab {
-    padding: 5px 11px;
-    font-size: 13px;
   }
 
   html.platform-responsive .main-content {
@@ -1294,33 +1274,23 @@ html.platform-responsive .source-tabs {
   }
 
   html.platform-responsive .detail-poster {
-    width: 140px;
-    height: 205px;
+    width: 130px;
+    height: 192px;
     margin-right: 16px;
   }
 
   html.platform-responsive .player-subtitle {
-    bottom: 78px;
-    font-size: 20px;
+    bottom: 72px;
   }
 }
 
 @media (max-width: 640px) and (min-height: 521px) {
   html.platform-responsive .brand-logo {
-    height: 30px;
+    height: 28px;
   }
 
   html.platform-responsive .search-input {
-    width: 125px;
-    font-size: 14px;
-    padding: 6px 8px;
-  }
-
-  html.platform-responsive .topbar-actions .source-tab,
-  html.platform-responsive .topbar-actions .btn-secondary {
-    padding: 7px 10px;
-    font-size: 13px;
-    margin-right: 6px;
+    width: 118px;
   }
 
   html.platform-responsive .sticky-subbar {
@@ -1347,21 +1317,9 @@ html.platform-responsive .source-tabs {
   }
 
   html.platform-responsive .detail-poster {
-    width: 145px;
-    height: 215px;
-    margin: 0 auto 16px;
-  }
-
-  html.platform-responsive .modal-header h2 {
-    font-size: 20px;
-  }
-
-  html.platform-responsive .stream-btn,
-  html.platform-responsive .episode-btn {
-    padding: 10px 14px;
-    font-size: 14px;
-    margin-right: 8px;
-    margin-bottom: 8px;
+    width: 135px;
+    height: 200px;
+    margin: 0 auto 12px;
   }
 
   html.platform-responsive .settings-item.settings-row {
@@ -1388,13 +1346,7 @@ html.platform-responsive .source-tabs {
   }
 
   html.platform-responsive .player-subtitle {
-    font-size: 18px;
-    bottom: 120px;
-  }
-
-  html.platform-responsive .player-ctrl-btn {
-    padding: 7px 10px;
-    font-size: 13px;
+    bottom: 112px;
   }
 }
 
@@ -1406,6 +1358,170 @@ html.platform-responsive .source-tabs {
   }
 
   html.platform-responsive .search-input {
-    width: 96px;
+    width: 92px;
+  }
+}
+
+/* Mobile Phone Typography (both portrait & landscape, untouched on Android TV / Tizen) */
+@media (max-width: 767px), (max-height: 520px) {
+  html.platform-responsive .source-tab {
+    padding: 6px 10px;
+    font-size: 12px;
+    margin-right: 6px;
+    border-radius: 7px;
+  }
+
+  html.platform-responsive .search-input {
+    font-size: 12px;
+    padding: 5px 8px;
+  }
+
+  html.platform-responsive .btn-primary,
+  html.platform-responsive .btn-secondary {
+    padding: 6px 10px;
+    font-size: 12px;
+    border-radius: 7px;
+  }
+
+  html.platform-responsive .topbar-actions .source-tab,
+  html.platform-responsive .topbar-actions .btn-secondary {
+    padding: 6px 9px;
+    font-size: 12px;
+    margin-right: 6px;
+  }
+
+  html.platform-responsive .btn-icon {
+    padding: 6px 8px;
+  }
+
+  html.platform-responsive .btn-icon svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  html.platform-responsive .category-tab {
+    padding: 4px 10px;
+    font-size: 12px;
+    margin-right: 6px;
+  }
+
+  html.platform-responsive .search-summary {
+    font-size: 12px;
+    margin-top: 4px;
+  }
+
+  html.platform-responsive .history-title,
+  html.platform-responsive .empty-state,
+  html.platform-responsive .grid-load-more {
+    font-size: 13px;
+  }
+
+  html.platform-responsive .media-badge {
+    font-size: 10px;
+    padding: 2px 6px;
+    top: 6px;
+    right: 6px;
+  }
+
+  html.platform-responsive .media-info {
+    padding: 7px 9px;
+  }
+
+  html.platform-responsive .media-title {
+    font-size: 12px;
+    line-height: 1.25;
+    height: 30px;
+  }
+
+  html.platform-responsive .media-meta {
+    font-size: 11px;
+    margin-top: 3px;
+  }
+
+  html.platform-responsive .history-remove-btn {
+    font-size: 11px;
+    padding: 5px 8px;
+  }
+
+  html.platform-responsive .modal-card {
+    padding: 14px;
+    border-radius: 12px;
+  }
+
+  html.platform-responsive .modal-header {
+    margin-bottom: 12px;
+  }
+
+  html.platform-responsive .modal-header h2 {
+    font-size: 16px;
+  }
+
+  html.platform-responsive .detail-meta {
+    font-size: 12px;
+    margin-bottom: 8px;
+  }
+
+  html.platform-responsive .detail-desc {
+    font-size: 12px;
+    line-height: 1.45;
+    margin-bottom: 10px;
+  }
+
+  html.platform-responsive .detail-credits {
+    font-size: 11px;
+    margin-bottom: 10px;
+  }
+
+  html.platform-responsive .stream-btn,
+  html.platform-responsive .episode-btn,
+  html.platform-responsive .season-btn {
+    font-size: 12px;
+    padding: 7px 11px;
+    margin-right: 6px;
+    margin-bottom: 6px;
+  }
+
+  html.platform-responsive .settings-section-title {
+    font-size: 13px;
+    margin-bottom: 8px;
+  }
+
+  html.platform-responsive .settings-item {
+    padding: 10px 12px;
+    margin-bottom: 8px;
+  }
+
+  html.platform-responsive .settings-name-box,
+  html.platform-responsive .settings-row-label {
+    font-size: 12px;
+  }
+
+  html.platform-responsive .settings-input {
+    font-size: 12px;
+    padding: 6px 8px;
+  }
+
+  html.platform-responsive .settings-inc-btn,
+  html.platform-responsive .settings-test-btn {
+    font-size: 12px;
+    padding: 7px 10px;
+  }
+
+  html.platform-responsive .player-osd-title {
+    font-size: 13px;
+  }
+
+  html.platform-responsive .player-osd-status,
+  html.platform-responsive .player-osd-hints {
+    font-size: 11px;
+  }
+
+  html.platform-responsive .player-ctrl-btn {
+    font-size: 11px;
+    padding: 6px 9px;
+  }
+
+  html.platform-responsive .player-subtitle {
+    font-size: 15px;
   }
 }
