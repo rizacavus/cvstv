@@ -91,7 +91,9 @@ export class SpatialNavigator {
     }
 
     e.preventDefault();
-    const modal = document.querySelector('.modal-overlay:not(.hidden)');
+    const modal =
+      document.querySelector('#pin-modal:not(.hidden)') ||
+      document.querySelector('.modal-overlay:not(.hidden)');
     const scope: ParentNode = modal || document;
     const focusables = this.getFocusables(scope);
     if (focusables.length === 0) return;

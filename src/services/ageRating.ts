@@ -182,6 +182,13 @@ function makeCacheKey(title: string, year: string | undefined, kind: MediaKind):
   return `${kind}:${normalizeTitle(title)}:${year || ''}`;
 }
 
+export function isAdultAgeRating(ageRating?: string): boolean {
+  if (!ageRating) return false;
+  const trimmed = ageRating.trim();
+  if (!trimmed) return false;
+  return /(^|\b)(18\s*\+|\+\s*18|18a|nc-?17|tv-?ma|r)(\b|$)|yetişkin|adult/i.test(trimmed);
+}
+
 export function getCachedAgeRating(
   title: string,
   year: string | undefined,

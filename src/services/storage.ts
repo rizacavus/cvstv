@@ -8,6 +8,7 @@ const STORAGE_KEYS = {
   WATCH_HISTORY: 'cvstv_watch_history_v1',
   FAVORITES: 'cvstv_favorites_v1',
   TRACK_PREFS: 'cvstv_track_prefs_v1',
+  PARENTAL_PIN: 'cvstv_parental_pin_v1',
 };
 
 export interface TrackPreference {
@@ -377,5 +378,27 @@ export function saveProxyUrl(url: string): void {
     localStorage.setItem(STORAGE_KEYS.PROXY_URL, url.trim().replace(/\/+$/, ''));
   } catch {
     // Ignore
+  }
+}
+
+export function loadParentalPin(): string | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.PARENTAL_PIN);
+    if (raw && /^\d{4}$/.test(raw.trim())) {
+      return raw.trim();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveParentalPin(pin: string): boolean {
+  if (!/^\d{4}$/.test(pin)) return false;
+  try {
+    localStorage.setItem(STORAGE_KEYS.PARENTAL_PIN, pin);
+    return true;
+  } catch {
+    return false;
   }
 }

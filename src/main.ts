@@ -1,7 +1,7 @@
 import './style.css';
 import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
-import { getCachedAgeRating, lookupAgeRating } from './services/ageRating';
+import { getCachedAgeRating, isAdultAgeRating, lookupAgeRating } from './services/ageRating';
 import {
   FavoriteEntry,
   TrackPreference,
@@ -9,6 +9,7 @@ import {
   getWatchHistoryEntry,
   isFavorite,
   loadFavorites,
+  loadParentalPin,
   loadProxyUrl,
   loadSavedSources,
   loadTrackPreference,
@@ -17,6 +18,7 @@ import {
   normalizeMediaKey,
   removeFavorite,
   removeWatchHistoryEntry,
+  saveParentalPin,
   saveProxyUrl,
   saveSources,
   saveTrackPreference,
@@ -50,6 +52,8 @@ class CvsTvApp {
 
   private navigator: SpatialNavigator;
   private player!: VideoPlayer;
+  private pinCancelHandler: (() => void) | null = null;
+  private pinCanCancel = true;
 
   constructor() {
     this.sources = loadSavedSources(DEFAULT_SOURCES);
@@ -106,6 +110,7 @@ class CvsTvApp {
       </main>
       <div class="modal-overlay hidden" id="detail-modal"></div>
       <div class="modal-overlay hidden" id="settings-modal"></div>
+      <div class="modal-overlay hidden pin-overlay" id="pin-modal"></div>
       <div class="player-overlay hidden" id="player-overlay"></div>
     `;
 
@@ -141,6 +146,9 @@ class CvsTvApp {
     this.renderSourceTabs();
     this.renderCategoryBar();
     this.loadCategory();
+    if (!loadParentalPin()) {
+      void this.openPinModal({ mode: 'setup', canCancel: false });
+    }
   }
 
   private bindEvents(): void {
@@ -239,6 +247,13 @@ class CvsTvApp {
         const playerOpen = !document.querySelector('#player-overlay')?.classList.contains('hidden');
         if (playerOpen) {
           this.player.close();
+          return;
+        }
+        const pinOpen = !document.querySelector('#pin-modal')?.classList.contains('hidden');
+        if (pinOpen) {
+          if (this.pinCanCancel && this.pinCancelHandler) {
+            this.pinCancelHandler();
+          }
           return;
         }
         const detailOpen = !document.querySelector('#detail-modal')?.classList.contains('hidden');
@@ -650,6 +665,9 @@ class CvsTvApp {
   }
 
   private applyFocusMode(focusMode: 'grid' | 'category' | 'source', gridEl: Element): void {
+    if (document.querySelector('.modal-overlay:not(.hidden)')) {
+      return;
+    }
     if (focusMode === 'source') {
       const activeSource = document.querySelector<HTMLElement>(
         '.topbar .source-tab.active, .topbar .topbar-fav-btn.active, .topbar .topbar-history-btn.active'
@@ -1089,14 +1107,39 @@ class CvsTvApp {
 
       modal.querySelector('#detail-close-btn')?.addEventListener('click', () => this.closeModals());
 
+      let resolvedAgeRating: string | undefined = initialAgeRating;
+      let ageLookupPromise: Promise<string | undefined> = Promise.resolve(initialAgeRating);
+      let adultUnlocked = false;
+
       if (!initialAgeRating) {
         const ageBadgeEl = modal.querySelector<HTMLElement>('#detail-age-badge');
-        void lookupAgeRating(detail.title, detail.year, ageKind).then((resolvedAge) => {
+        ageLookupPromise = lookupAgeRating(detail.title, detail.year, ageKind).then((resolvedAge) => {
+          resolvedAgeRating = resolvedAge;
           if (ageBadgeEl && document.body.contains(ageBadgeEl)) {
             ageBadgeEl.textContent = `Yaş Sınırı: ${resolvedAge || 'Belirtilmemiş'}`;
           }
+          return resolvedAge;
         });
       }
+
+      const ensureAdultUnlocked = async (): Promise<boolean> => {
+        if (adultUnlocked) return true;
+        const finalAge = resolvedAgeRating || (await ageLookupPromise);
+        if (!isAdultAgeRating(finalAge)) return true;
+        if (!loadParentalPin()) {
+          const setupOk = await this.openPinModal({ mode: 'setup', canCancel: true });
+          if (!setupOk) return false;
+        }
+        const verified = await this.openPinModal({
+          mode: 'verify',
+          subtitle: `${detail.title} (18+)`,
+          canCancel: true,
+        });
+        if (verified) {
+          adultUnlocked = true;
+        }
+        return verified;
+      };
 
       const buildHistoryItem = (): MediaItem => ({
         id: detail.id,
@@ -1134,6 +1177,10 @@ class CvsTvApp {
 
       const playEpisodeAt = async (epIdx: number, fromAutoAdvance = false): Promise<void> => {
         if (epIdx < 0 || epIdx >= currentEpisodes.length || !adapter.fetchEpisodeStreams) return;
+        if (!fromAutoAdvance) {
+          const allowed = await ensureAdultUnlocked();
+          if (!allowed) return;
+        }
         const ep = currentEpisodes[epIdx];
         lastWatchedEpKey = normalizeMediaKey(ep.url);
 
@@ -1289,7 +1336,9 @@ class CvsTvApp {
       });
 
       modal.querySelectorAll<HTMLButtonElement>('.stream-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
+          const allowed = await ensureAdultUnlocked();
+          if (!allowed) return;
           const idx = Number(btn.dataset.streamIdx);
           const picked = detail.streams[idx];
           const currentMoviePref =
@@ -1454,6 +1503,16 @@ class CvsTvApp {
             <button class="btn-primary" id="settings-save-btn" data-focusable="true">Kaydet ve Yenile</button>
           </div>
         </div>
+        <div class="settings-section">
+          <div class="settings-section-title">18+ Ebeveyn Kontrolü</div>
+          <div class="settings-list">
+            <div class="settings-item settings-row">
+              <span class="settings-row-label">4 Haneli Şifre</span>
+              <button class="btn-secondary" id="settings-change-pin-btn" data-focusable="true">Şifreyi Değiştir</button>
+              <span class="settings-pin-status" id="settings-pin-status"></span>
+            </div>
+          </div>
+        </div>
         ${demoHtml}
       </div>
     `;
@@ -1513,6 +1572,16 @@ class CvsTvApp {
     });
 
     modal.querySelector('#settings-cancel-btn')?.addEventListener('click', () => this.closeModals());
+    const changePinBtn = modal.querySelector<HTMLButtonElement>('#settings-change-pin-btn');
+    const pinStatusEl = modal.querySelector<HTMLElement>('#settings-pin-status');
+    changePinBtn?.addEventListener('click', async () => {
+      const mode = loadParentalPin() ? 'change' : 'setup';
+      const changed = await this.openPinModal({ mode, canCancel: true });
+      if (changed && pinStatusEl) {
+        pinStatusEl.textContent = 'Şifre güncellendi';
+      }
+      changePinBtn.focus();
+    });
     modal.querySelector('#settings-save-btn')?.addEventListener('click', () => {
       modal.querySelectorAll<HTMLInputElement>('input[data-source-name-id]').forEach((input) => {
         const id = input.dataset.sourceNameId!;
@@ -1630,11 +1699,238 @@ class CvsTvApp {
   }
 
   private handleBack(): void {
+    const pinOpen = !document.querySelector('#pin-modal')?.classList.contains('hidden');
+    if (pinOpen) {
+      if (this.pinCanCancel && this.pinCancelHandler) {
+        this.pinCancelHandler();
+      }
+      return;
+    }
     const detailOpen = !document.querySelector('#detail-modal')?.classList.contains('hidden');
     const settingsOpen = !document.querySelector('#settings-modal')?.classList.contains('hidden');
     if (detailOpen || settingsOpen) {
       this.closeModals();
     }
+  }
+
+  private openPinModal(options: {
+    mode: 'setup' | 'verify' | 'change';
+    subtitle?: string;
+    canCancel: boolean;
+  }): Promise<boolean> {
+    const modal = document.querySelector<HTMLElement>('#pin-modal');
+    if (!modal) return Promise.resolve(false);
+
+    const prevFocus = document.activeElement as HTMLElement | null;
+    this.pinCanCancel = options.canCancel;
+
+    return new Promise<boolean>((resolve) => {
+      let step: 'verify_old' | 'new_1' | 'new_2' | 'verify_unlock' =
+        options.mode === 'setup'
+          ? 'new_1'
+          : options.mode === 'change'
+            ? 'verify_old'
+            : 'verify_unlock';
+      let digits = '';
+      let pendingNewPin = '';
+      let errorText = '';
+
+      const cleanup = (result: boolean) => {
+        window.removeEventListener('keydown', onPinKeyDown, true);
+        this.pinCancelHandler = null;
+        this.pinCanCancel = true;
+        modal.classList.add('hidden');
+        modal.innerHTML = '';
+        if (prevFocus && document.body.contains(prevFocus)) {
+          prevFocus.focus();
+        } else {
+          this.navigator.focusFirst(document.querySelector('#media-grid') || document);
+        }
+        resolve(result);
+      };
+
+      this.pinCancelHandler = () => cleanup(false);
+
+      const getStepPrompt = (): { title: string; subtitle: string } => {
+        if (step === 'verify_old') {
+          return {
+            title: 'Şifre Değiştir',
+            subtitle: 'Mevcut 4 haneli şifreyi girin',
+          };
+        }
+        if (step === 'new_1') {
+          return {
+            title: options.mode === 'setup' ? '18+ Şifre Belirle' : 'Yeni Şifre',
+            subtitle: '18+ içerikler için 4 haneli numerik şifre belirleyin',
+          };
+        }
+        if (step === 'new_2') {
+          return {
+            title: 'Şifreyi Onayla',
+            subtitle: 'Yeni 4 haneli şifreyi tekrar girin',
+          };
+        }
+        return {
+          title: '18+ İçerik Kilidi',
+          subtitle: options.subtitle || 'İzlemek için 4 haneli şifreyi girin',
+        };
+      };
+
+      const render = () => {
+        const prompt = getStepPrompt();
+        const dotsHtml = [0, 1, 2, 3]
+          .map((i) => `<span class="pin-dot${i < digits.length ? ' filled' : ''}">${i < digits.length ? '●' : ''}</span>`)
+          .join('');
+        const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Sil', '0', options.canCancel ? 'İptal' : 'Temizle'];
+        const keysHtml = keys
+          .map((k) => {
+            const action = k === 'Sil' ? 'del' : k === 'İptal' ? 'cancel' : k === 'Temizle' ? 'clear' : k;
+            return `<button type="button" class="btn-secondary pin-key" data-pin-key="${action}" data-focusable="true">${k}</button>`;
+          })
+          .join('');
+
+        modal.innerHTML = `
+          <div class="modal-card pin-card">
+            <div class="pin-header">
+              <h2>${prompt.title}</h2>
+              <p class="pin-subtitle">${prompt.subtitle}</p>
+            </div>
+            <div class="pin-dots">${dotsHtml}</div>
+            <div class="pin-error">${errorText}</div>
+            <div class="pin-keypad">${keysHtml}</div>
+          </div>
+        `;
+        modal.classList.remove('hidden');
+
+        modal.querySelectorAll<HTMLButtonElement>('.pin-key').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            handleInput(btn.dataset.pinKey || '');
+          });
+        });
+      };
+
+      const focusKey = (keyVal: string) => {
+        const btn = modal.querySelector<HTMLElement>(`.pin-key[data-pin-key="${keyVal}"]`);
+        if (btn) btn.focus();
+        else this.navigator.focusFirst(modal);
+      };
+
+      const processCompletePin = (entered: string) => {
+        if (step === 'verify_unlock') {
+          const saved = loadParentalPin();
+          if (saved && entered === saved) {
+            cleanup(true);
+            return;
+          }
+          errorText = 'Hatalı şifre, tekrar deneyin.';
+          digits = '';
+          render();
+          focusKey('1');
+          return;
+        }
+
+        if (step === 'verify_old') {
+          const saved = loadParentalPin();
+          if (saved && entered === saved) {
+            errorText = '';
+            digits = '';
+            step = 'new_1';
+            render();
+            focusKey('1');
+            return;
+          }
+          errorText = 'Mevcut şifre hatalı.';
+          digits = '';
+          render();
+          focusKey('1');
+          return;
+        }
+
+        if (step === 'new_1') {
+          pendingNewPin = entered;
+          errorText = '';
+          digits = '';
+          step = 'new_2';
+          render();
+          focusKey('1');
+          return;
+        }
+
+        if (step === 'new_2') {
+          if (entered === pendingNewPin) {
+            saveParentalPin(entered);
+            cleanup(true);
+            return;
+          }
+          errorText = 'Şifreler eşleşmedi, baştan girin.';
+          pendingNewPin = '';
+          digits = '';
+          step = 'new_1';
+          render();
+          focusKey('1');
+        }
+      };
+
+      const handleInput = (val: string) => {
+        if (val === 'cancel') {
+          if (options.canCancel) cleanup(false);
+          return;
+        }
+        if (val === 'clear') {
+          digits = '';
+          errorText = '';
+          render();
+          focusKey('clear');
+          return;
+        }
+        if (val === 'del') {
+          if (digits.length > 0) {
+            digits = digits.slice(0, -1);
+            errorText = '';
+            render();
+            focusKey('del');
+          }
+          return;
+        }
+        if (/^\d$/.test(val) && digits.length < 4) {
+          digits += val;
+          errorText = '';
+          render();
+          if (digits.length === 4) {
+            const entered = digits;
+            window.setTimeout(() => processCompletePin(entered), 120);
+          } else {
+            focusKey(val);
+          }
+        }
+      };
+
+      const onPinKeyDown = (e: KeyboardEvent) => {
+        if (e.key >= '0' && e.key <= '9') {
+          e.preventDefault();
+          e.stopPropagation();
+          handleInput(e.key);
+          return;
+        }
+        if (e.key === 'Backspace') {
+          e.preventDefault();
+          e.stopPropagation();
+          handleInput('del');
+          return;
+        }
+        if (e.keyCode === 10009 || e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (options.canCancel) {
+            cleanup(false);
+          }
+        }
+      };
+
+      window.addEventListener('keydown', onPinKeyDown, true);
+      render();
+      focusKey('1');
+    });
   }
 }
 

@@ -1694,3 +1694,139 @@ html.platform-touch .search-box:focus .search-input {
   color: #f1f5f9;
   font-weight: 400;
 }
+
+/* Parental PIN Modal (TV & Mobile) */
+.pin-overlay {
+  z-index: 80;
+}
+
+.pin-card {
+  max-width: 480px;
+  padding: 36px;
+  text-align: center;
+}
+
+.pin-header h2 {
+  font-size: 32px;
+  margin-bottom: 10px;
+  color: #ffffff;
+}
+
+.pin-subtitle {
+  font-size: 20px;
+  color: #94a3b8;
+  margin-bottom: 24px;
+}
+
+.pin-dots {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-justify-content: center;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+
+.pin-dot {
+  width: 56px;
+  height: 62px;
+  margin: 0 8px;
+  border-radius: 12px;
+  background-color: #0b0e14;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  font-size: 28px;
+  color: #ffffff;
+}
+
+.pin-dot.filled {
+  border-color: #e50914;
+  background-color: rgba(229, 9, 20, 0.16);
+}
+
+.pin-error {
+  min-height: 28px;
+  font-size: 18px;
+  font-weight: 600;
+  color: #f87171;
+  margin-bottom: 14px;
+}
+
+.pin-keypad {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
+  -webkit-justify-content: center;
+  justify-content: center;
+  margin: -6px;
+}
+
+.pin-key {
+  width: calc(33.3333% - 12px);
+  margin: 6px;
+  padding: 18px 10px;
+  font-size: 26px;
+  font-weight: 700;
+  border-radius: 12px;
+  background-color: #1b2230;
+  color: #f1f5f9;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.settings-pin-status {
+  margin-left: 14px;
+  font-size: 18px;
+  font-weight: 600;
+  color: #4ade80;
+}
+
+html.platform-touch .pin-card,
+html.platform-responsive .pin-card {
+  max-width: 340px;
+  padding: 20px;
+}
+
+html.platform-touch .pin-header h2,
+html.platform-responsive .pin-header h2 {
+  font-size: 20px;
+  margin-bottom: 6px;
+}
+
+html.platform-touch .pin-subtitle,
+html.platform-responsive .pin-subtitle {
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+
+html.platform-touch .pin-dot,
+html.platform-responsive .pin-dot {
+  width: 40px;
+  height: 44px;
+  margin: 0 5px;
+  font-size: 20px;
+  border-radius: 10px;
+}
+
+html.platform-touch .pin-error,
+html.platform-responsive .pin-error {
+  min-height: 20px;
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+
+html.platform-touch .pin-key,
+html.platform-responsive .pin-key {
+  padding: 12px 6px;
+  font-size: 18px;
+  margin: 4px;
+  width: calc(33.3333% - 8px);
+}
+
+html.platform-touch .settings-pin-status {
+  font-size: 12px;
+}
