@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">CVS TV</string>
+    <string name="title_activity_main">CVS TV</string>
+    <string name="package_name">site.cvstech.cvstv</string>
+    <string name="custom_url_scheme">site.cvstech.cvstv</string>
+</resources>

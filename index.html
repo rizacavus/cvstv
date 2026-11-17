@@ -3,8 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="referrer" content="no-referrer" />
-    <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta id="app-viewport" name="viewport" content="width=1920, height=1080, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>CVS TV</title>
+    <script>
+      (function () {
+        var isTizen = /Tizen/i.test(navigator.userAgent || '') || Boolean(window.tizen);
+        if (!isTizen) {
+          var vp = document.getElementById('app-viewport');
+          if (vp) {
+            vp.setAttribute(
+              'content',
+              'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover'
+            );
+          }
+          document.documentElement.classList.add('platform-responsive');
+        }
+      })();
+    </script>
     <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>
   </head>
   <body>

@@ -831,6 +831,10 @@ body.avplay-active .player-wrapper {
   background-color: #000000;
 }
 
+.player-video {
+  object-fit: contain;
+}
+
 .avplayer-object {
   background-color: transparent;
 }
@@ -857,6 +861,7 @@ body.avplay-active .player-wrapper {
 
 .player-osd.visible {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .player-osd-row {
@@ -882,11 +887,12 @@ body.avplay-active .player-wrapper {
 
 .player-progress-track {
   width: 100%;
-  height: 8px;
+  height: 10px;
   background-color: rgba(255, 255, 255, 0.18);
   border-radius: 999px;
   overflow: hidden;
   margin-top: 14px;
+  cursor: pointer;
 }
 
 .player-progress-fill {
@@ -894,6 +900,34 @@ body.avplay-active .player-wrapper {
   width: 0%;
   background-color: #e50914;
   border-radius: 999px;
+}
+
+.player-touch-controls {
+  margin-top: 12px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
+  -webkit-align-items: center;
+  align-items: center;
+  gap: 8px;
+}
+
+.player-ctrl-btn {
+  background-color: rgba(255, 255, 255, 0.12);
+  color: #f1f5f9;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.player-ctrl-btn.player-ctrl-primary {
+  background-color: #e50914;
+  border-color: #e50914;
+  color: #ffffff;
 }
 
 .player-osd-hints {
@@ -953,4 +987,337 @@ body.avplay-active .player-wrapper {
 
 .grid-load-more.hidden {
   display: none;
+}
+
+/* ============================================================================
+ * Responsive styles for Android Phone, Tablet, and Android TV (DPR-scaled)
+ * Only activated via html.platform-responsive so Tizen 1920x1080 is untouched.
+ * ============================================================================ */
+html.platform-responsive .main-content,
+html.platform-responsive .modal-card,
+html.platform-responsive .episodes-list,
+html.platform-responsive .category-bar,
+html.platform-responsive .source-tabs {
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 1366px) {
+  html.platform-responsive .topbar {
+    padding: max(10px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 10px max(20px, env(safe-area-inset-left));
+    gap: 10px;
+  }
+
+  html.platform-responsive .brand-wrap {
+    margin-right: 10px;
+  }
+
+  html.platform-responsive .brand-logo {
+    height: 36px;
+  }
+
+  html.platform-responsive .source-tab {
+    padding: 8px 14px;
+    font-size: 15px;
+    margin-right: 8px;
+    border-radius: 8px;
+    white-space: nowrap;
+  }
+
+  html.platform-responsive .search-input {
+    padding: 7px 10px;
+    font-size: 15px;
+    width: 170px;
+  }
+
+  html.platform-responsive .btn-primary,
+  html.platform-responsive .btn-secondary {
+    padding: 8px 14px;
+    font-size: 15px;
+    border-radius: 8px;
+  }
+
+  html.platform-responsive .btn-icon {
+    padding: 8px 10px;
+  }
+
+  html.platform-responsive .btn-icon svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  html.platform-responsive .sticky-subbar {
+    padding: 8px max(20px, env(safe-area-inset-right)) 8px max(20px, env(safe-area-inset-left));
+  }
+
+  html.platform-responsive .category-tab {
+    padding: 6px 14px;
+    font-size: 14px;
+    margin-right: 8px;
+  }
+
+  html.platform-responsive .main-content {
+    padding: 16px max(20px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  }
+
+  html.platform-responsive .media-grid {
+    margin: -7px;
+  }
+
+  html.platform-responsive .media-card,
+  html.platform-responsive .history-card-slot {
+    width: calc(20% - 14px);
+    margin: 7px;
+    border-radius: 10px;
+  }
+
+  html.platform-responsive .history-card-slot .media-card {
+    width: 100%;
+    margin: 0;
+  }
+
+  html.platform-responsive .media-poster-wrap {
+    height: 0;
+    padding-top: 146%;
+  }
+
+  html.platform-responsive .media-poster {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  html.platform-responsive .media-title {
+    font-size: 14px;
+    height: 36px;
+  }
+
+  html.platform-responsive .media-meta {
+    font-size: 12px;
+  }
+
+  html.platform-responsive .history-remove-btn {
+    font-size: 13px;
+    padding: 6px 8px;
+  }
+
+  html.platform-responsive .modal-overlay {
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+
+  html.platform-responsive .modal-card {
+    padding: 22px;
+    border-radius: 14px;
+    max-height: 94vh;
+  }
+
+  html.platform-responsive .modal-header {
+    margin-bottom: 16px;
+  }
+
+  html.platform-responsive .modal-header h2 {
+    font-size: 24px;
+  }
+
+  html.platform-responsive .detail-poster {
+    width: 200px;
+    height: 295px;
+    margin-right: 22px;
+  }
+
+  html.platform-responsive .detail-desc {
+    font-size: 15px;
+    margin-bottom: 14px;
+  }
+
+  html.platform-responsive .settings-name-box,
+  html.platform-responsive .settings-row-label {
+    -webkit-flex: 0 0 180px;
+    flex: 0 0 180px;
+    width: 180px;
+    font-size: 15px;
+  }
+
+  html.platform-responsive .settings-input {
+    font-size: 15px;
+    padding: 8px 10px;
+  }
+
+  html.platform-responsive .settings-inc-btn {
+    font-size: 15px;
+    padding: 9px 14px;
+  }
+
+  html.platform-responsive .player-osd {
+    left: 20px;
+    right: 20px;
+    bottom: max(18px, env(safe-area-inset-bottom));
+    padding: 12px 16px;
+  }
+
+  html.platform-responsive .player-osd-title {
+    font-size: 16px;
+  }
+
+  html.platform-responsive .player-osd-status {
+    font-size: 14px;
+  }
+
+  html.platform-responsive .player-osd-hints {
+    font-size: 12px;
+  }
+
+  html.platform-responsive .player-subtitle {
+    left: 28px;
+    right: 28px;
+    bottom: 92px;
+    font-size: 24px;
+  }
+}
+
+@media (max-width: 900px) {
+  html.platform-responsive .topbar {
+    -webkit-flex-wrap: wrap;
+    flex-wrap: wrap;
+    padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left));
+  }
+
+  html.platform-responsive .brand-wrap {
+    order: 1;
+  }
+
+  html.platform-responsive .topbar-actions {
+    order: 2;
+    margin-left: auto;
+  }
+
+  html.platform-responsive .source-tabs {
+    order: 3;
+    width: 100%;
+    margin-top: 8px;
+    -webkit-flex-wrap: nowrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+
+  html.platform-responsive .source-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  html.platform-responsive .media-card,
+  html.platform-responsive .history-card-slot {
+    width: calc(25% - 12px);
+    margin: 6px;
+  }
+
+  html.platform-responsive .media-grid {
+    margin: -6px;
+  }
+}
+
+@media (max-width: 640px) {
+  html.platform-responsive .brand-logo {
+    height: 30px;
+  }
+
+  html.platform-responsive .search-input {
+    width: 125px;
+    font-size: 14px;
+    padding: 6px 8px;
+  }
+
+  html.platform-responsive .topbar-actions .source-tab,
+  html.platform-responsive .topbar-actions .btn-secondary {
+    padding: 7px 10px;
+    font-size: 13px;
+    margin-right: 6px;
+  }
+
+  html.platform-responsive .sticky-subbar {
+    padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
+  }
+
+  html.platform-responsive .main-content {
+    padding: 12px max(12px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+
+  html.platform-responsive .media-card,
+  html.platform-responsive .history-card-slot {
+    width: calc(33.3333% - 10px);
+    margin: 5px;
+  }
+
+  html.platform-responsive .media-grid {
+    margin: -5px;
+  }
+
+  html.platform-responsive .detail-layout {
+    -webkit-flex-direction: column;
+    flex-direction: column;
+  }
+
+  html.platform-responsive .detail-poster {
+    width: 145px;
+    height: 215px;
+    margin: 0 auto 16px;
+  }
+
+  html.platform-responsive .modal-header h2 {
+    font-size: 20px;
+  }
+
+  html.platform-responsive .stream-btn,
+  html.platform-responsive .episode-btn {
+    padding: 10px 14px;
+    font-size: 14px;
+    margin-right: 8px;
+    margin-bottom: 8px;
+  }
+
+  html.platform-responsive .settings-item.settings-row {
+    -webkit-flex-wrap: wrap;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  html.platform-responsive .settings-name-box,
+  html.platform-responsive .settings-row-label {
+    -webkit-flex: 1 1 100%;
+    flex: 1 1 100%;
+    width: 100%;
+    margin-right: 0;
+  }
+
+  html.platform-responsive .settings-url-box {
+    -webkit-flex: 1 1 auto;
+    flex: 1 1 auto;
+  }
+
+  html.platform-responsive .settings-inc-btn {
+    margin-left: 4px;
+  }
+
+  html.platform-responsive .player-subtitle {
+    font-size: 18px;
+    bottom: 120px;
+  }
+
+  html.platform-responsive .player-ctrl-btn {
+    padding: 7px 10px;
+    font-size: 13px;
+  }
+}
+
+@media (max-width: 440px) {
+  html.platform-responsive .media-card,
+  html.platform-responsive .history-card-slot {
+    width: calc(50% - 10px);
+    margin: 5px;
+  }
+
+  html.platform-responsive .search-input {
+    width: 96px;
+  }
 }

@@ -46,6 +46,11 @@ export class SpatialNavigator {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    const playerOpen = !document.querySelector('#player-overlay')?.classList.contains('hidden');
+    if (playerOpen) {
+      return;
+    }
+
     // Tizen Return keyCode is 10009; Escape / Backspace for desktop testing
     if (e.keyCode === 10009 || e.key === 'Escape') {
       if (this.onBack) {

@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import Hls from 'hls.js';
 import { fetchText, getProxyOrigin } from '../services/http';
 import {
@@ -162,6 +163,7 @@ export class VideoPlayer {
   private activeCues: SubtitleCue[] = [];
   private subtitleCache = new Map<string, SubtitleCue[]>();
   private subtitleTickTimer: number | null = null;
+  private proxyFallbackTried = false;
   private onClose: () => void;
   private onProgressCallback?: (positionSec: number, durationSec: number) => void;
   private onEndedCallback?: () => void;
@@ -181,12 +183,99 @@ export class VideoPlayer {
           <span class="player-osd-title">${this.escapeHtml(title)}</span>
           <span class="player-osd-status" id="player-osd-status"></span>
         </div>
-        <div class="player-progress-track">
+        <div class="player-progress-track" id="player-progress-track">
           <div class="player-progress-fill" id="player-progress-fill"></div>
+        </div>
+        <div class="player-touch-controls" id="player-touch-controls">
+          <button type="button" class="player-ctrl-btn" data-action="close" tabindex="-1">✕ Kapat</button>
+          <button type="button" class="player-ctrl-btn" data-action="rew" tabindex="-1">⏪ 10sn</button>
+          <button type="button" class="player-ctrl-btn player-ctrl-primary" data-action="toggle" tabindex="-1">⏯ Oynat / Duraklat</button>
+          <button type="button" class="player-ctrl-btn" data-action="fwd" tabindex="-1">10sn ⏩</button>
+          <button type="button" class="player-ctrl-btn" data-action="audio" tabindex="-1">🔊 Ses</button>
+          <button type="button" class="player-ctrl-btn" data-action="sub" tabindex="-1">💬 Altyazı</button>
         </div>
         <div class="player-osd-hints" id="player-osd-hints"></div>
       </div>
     `;
+  }
+
+  private bindTouchControls(): void {
+    const wrapper = this.container.querySelector<HTMLElement>('.player-wrapper');
+    const osd = this.container.querySelector<HTMLElement>('#player-osd');
+    const track = this.container.querySelector<HTMLElement>('#player-progress-track');
+    const controls = this.container.querySelector<HTMLElement>('#player-touch-controls');
+
+    if (wrapper && osd) {
+      wrapper.addEventListener('click', (e) => {
+        const target = e.target as HTMLElement | null;
+        if (target && target.closest('#player-osd')) return;
+        if (osd.classList.contains('visible')) {
+          osd.classList.remove('visible');
+        } else {
+          const paused = this.videoEl ? this.videoEl.paused : false;
+          this.showOsd(paused ? 'Duraklatıldı' : 'Oynatılıyor', paused ? 0 : 3500);
+        }
+      });
+    }
+
+    if (track) {
+      track.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!this.videoEl || !isFinite(this.videoEl.duration) || this.videoEl.duration <= 0) return;
+        const rect = track.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+        const targetSec = Math.floor(ratio * this.videoEl.duration);
+        this.videoEl.currentTime = targetSec;
+        this.showOsd(`${formatTime(targetSec)}`, 3000);
+        this.persistProgress();
+      });
+    }
+
+    if (controls) {
+      controls.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-action]');
+        if (!btn) return;
+        const action = btn.dataset.action;
+        if (action === 'close') {
+          this.close();
+        } else if (action === 'rew') {
+          this.applySeek(-1);
+        } else if (action === 'fwd') {
+          this.applySeek(1);
+        } else if (action === 'toggle') {
+          this.togglePlayPause();
+        } else if (action === 'audio') {
+          this.handleAudioOrLangSwitch();
+        } else if (action === 'sub') {
+          this.handleSubtitleSwitch();
+        }
+      });
+    }
+  }
+
+  private togglePlayPause(): void {
+    if (this.usingAvPlay) {
+      const avplay = getAvPlay();
+      if (!avplay) return;
+      if (avplay.getState() === 'PLAYING') {
+        avplay.pause();
+        this.showOsd('Duraklatıldı', 0);
+      } else {
+        avplay.play();
+        this.showOsd('Oynatılıyor', 2500);
+      }
+      return;
+    }
+    if (!this.videoEl) return;
+    if (this.videoEl.paused) {
+      this.videoEl.play().catch(() => {});
+      this.showOsd('Oynatılıyor', 2500);
+    } else {
+      this.videoEl.pause();
+      this.showOsd('Duraklatıldı', 0);
+    }
   }
 
   public showStatus(message: string, durationMs = 3000): void {
@@ -197,6 +286,7 @@ export class VideoPlayer {
     this.playSessionId += 1;
     const sessionId = this.playSessionId;
     this.destroyMedia();
+    this.proxyFallbackTried = false;
     this.currentTitle = title;
     this.currentOptions = options;
     this.currentMediaId = options.mediaId || '';
@@ -326,31 +416,33 @@ export class VideoPlayer {
 
   private async resolveCompatibleHlsUrl(masterUrl: string): Promise<string> {
     try {
-      const text = await new Promise<string>((resolve, reject) => {
-        let done = false;
-        const timer = window.setTimeout(() => {
-          if (!done) {
-            done = true;
-            reject(new Error('timeout'));
-          }
-        }, 2000);
-        fetch(masterUrl)
-          .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
-          .then((body) => {
-            if (!done) {
-              done = true;
-              window.clearTimeout(timer);
-              resolve(body);
-            }
-          })
-          .catch((e) => {
-            if (!done) {
-              done = true;
-              window.clearTimeout(timer);
-              reject(e);
-            }
+      const text = Capacitor.isNativePlatform()
+        ? await fetchText(masterUrl)
+        : await new Promise<string>((resolve, reject) => {
+            let done = false;
+            const timer = window.setTimeout(() => {
+              if (!done) {
+                done = true;
+                reject(new Error('timeout'));
+              }
+            }, 2000);
+            fetch(masterUrl)
+              .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
+              .then((body) => {
+                if (!done) {
+                  done = true;
+                  window.clearTimeout(timer);
+                  resolve(body);
+                }
+              })
+              .catch((e) => {
+                if (!done) {
+                  done = true;
+                  window.clearTimeout(timer);
+                  reject(e);
+                }
+              });
           });
-      });
 
       if (!text.trimStart().startsWith('#EXTM3U') || !/\bav01\./i.test(text)) {
         return masterUrl;
@@ -515,6 +607,7 @@ export class VideoPlayer {
         ${this.renderOsdMarkup(title)}
       </div>
     `;
+    this.bindTouchControls();
 
     const video = this.container.querySelector('#tv-video') as HTMLVideoElement;
     this.videoEl = video;
@@ -532,6 +625,21 @@ export class VideoPlayer {
       });
       this.hls.on(Hls.Events.ERROR, (_evt, data) => {
         if (data.fatal) {
+          const proxyOrigin = getProxyOrigin();
+          if (
+            data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+            !this.proxyFallbackTried &&
+            proxyOrigin &&
+            stream.url.indexOf('/__hls') === -1
+          ) {
+            this.proxyFallbackTried = true;
+            const ref = this.inferStreamReferer(stream.url, this.currentOptions.referer) || '';
+            const refParam = ref ? `&referer=${encodeURIComponent(ref)}` : '';
+            const proxiedUrl = `${proxyOrigin}/__hls?url=${encodeURIComponent(stream.url)}${refParam}`;
+            this.showOsd('Proxy ile yeniden bağlanıyor...', 3500);
+            this.hls?.loadSource(proxiedUrl);
+            return;
+          }
           this.showOsd(`Oynatma hatası: ${data.details || data.type}`, 5000);
         }
       });

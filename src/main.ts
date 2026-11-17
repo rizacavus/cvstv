@@ -1,4 +1,6 @@
 import './style.css';
+import { App as CapApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import {
   TrackPreference,
   WatchHistoryEntry,
@@ -206,6 +208,37 @@ class CvsTvApp {
         if (mainContent.scrollTop + mainContent.clientHeight >= mainContent.scrollHeight - 250) {
           void this.loadNextPage();
         }
+      });
+    }
+
+    if (Capacitor.isNativePlatform()) {
+      void CapApp.addListener('backButton', () => {
+        const playerOpen = !document.querySelector('#player-overlay')?.classList.contains('hidden');
+        if (playerOpen) {
+          this.player.close();
+          return;
+        }
+        const detailOpen = !document.querySelector('#detail-modal')?.classList.contains('hidden');
+        const settingsOpen = !document.querySelector('#settings-modal')?.classList.contains('hidden');
+        if (detailOpen || settingsOpen) {
+          this.closeModals();
+          return;
+        }
+        if (this.activeSearchQuery) {
+          searchInput.value = '';
+          this.clearSearch();
+          return;
+        }
+        if (this.isHistoryView) {
+          this.isHistoryView = false;
+          this.resetActiveCategoryToFirst();
+          this.renderSourceTabs();
+          this.renderCategoryBar();
+          this.updateSearchUi();
+          void this.loadCategory('source');
+          return;
+        }
+        void CapApp.exitApp();
       });
     }
   }

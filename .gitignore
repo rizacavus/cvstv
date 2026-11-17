@@ -7,3 +7,14 @@ Thumbs.db
 *.log
 .env
 .env.*
+*.apk
+*.aab
+*.jks
+*.keystore
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/keystore.properties
+android/keystore/
+android/capacitor-cordova-android-plugins/src/main/libs/
