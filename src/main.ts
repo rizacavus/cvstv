@@ -66,7 +66,12 @@ class CvsTvApp {
             <input type="search" id="search-input" class="search-input" placeholder="Film veya dizi ara (OK)..." />
           </form>
           <button id="clear-search-btn" class="btn-secondary hidden" data-focusable="true">Temizle</button>
-          <button id="settings-btn" class="btn-secondary" data-focusable="true">Kaynak Adresleri</button>
+          <button id="settings-btn" class="btn-secondary btn-icon" aria-label="Ayarlar" title="Ayarlar" data-focusable="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
         </div>
       </header>
       <div class="sticky-subbar">
@@ -227,9 +232,10 @@ class CvsTvApp {
             if (searchInput) searchInput.value = '';
             this.historyEntries = loadWatchHistory();
             this.renderSourceTabs();
+            tabsEl.querySelector<HTMLElement>('.source-tab.active')?.focus();
             this.renderCategoryBar();
             this.updateSearchUi();
-            this.renderGrid();
+            this.renderGrid('source');
           }
           return;
         }
@@ -244,9 +250,10 @@ class CvsTvApp {
           if (searchInput) searchInput.value = '';
           saveActiveSourceId(id);
           this.renderSourceTabs();
+          tabsEl.querySelector<HTMLElement>('.source-tab.active')?.focus();
           this.renderCategoryBar();
           this.updateSearchUi();
-          this.loadCategory();
+          this.loadCategory('source');
         }
       });
     });
@@ -290,8 +297,15 @@ class CvsTvApp {
         const searchInput = document.querySelector<HTMLInputElement>('#search-input');
         if (searchInput) searchInput.value = '';
         this.renderCategoryBar();
+        const activeBtn = barEl.querySelector<HTMLElement>('.category-tab.active');
+        if (activeBtn) {
+          activeBtn.focus();
+          if (typeof activeBtn.scrollIntoView === 'function') {
+            activeBtn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          }
+        }
         this.updateSearchUi();
-        this.loadCategory();
+        this.loadCategory('category');
       });
     });
   }
@@ -333,12 +347,12 @@ class CvsTvApp {
     this.loadCategory();
   }
 
-  private async loadCategory(): Promise<void> {
+  private async loadCategory(focusMode: 'grid' | 'category' | 'source' = 'grid'): Promise<void> {
     if (this.isHistoryView) {
       this.historyEntries = loadWatchHistory();
       this.renderCategoryBar();
       this.updateSearchUi();
-      this.renderGrid();
+      this.renderGrid(focusMode);
       return;
     }
 
@@ -349,7 +363,7 @@ class CvsTvApp {
     this.isLoading = true;
     this.errorMsg = '';
     this.updateSearchUi();
-    this.renderGrid();
+    this.renderGrid(focusMode);
 
     try {
       this.items = adapter.fetchCategory
@@ -361,7 +375,7 @@ class CvsTvApp {
     } finally {
       this.isLoading = false;
       this.updateSearchUi();
-      this.renderGrid();
+      this.renderGrid(focusMode);
     }
   }
 
@@ -396,7 +410,29 @@ class CvsTvApp {
     }
   }
 
-  private renderGrid(): void {
+  private applyFocusMode(focusMode: 'grid' | 'category' | 'source', gridEl: Element): void {
+    if (focusMode === 'source') {
+      const activeSource = document.querySelector<HTMLElement>('#source-tabs .source-tab.active');
+      if (activeSource && (!document.activeElement || document.activeElement === document.body)) {
+        activeSource.focus();
+      }
+      return;
+    }
+    if (focusMode === 'category') {
+      const activeCat = document.querySelector<HTMLElement>('#category-bar .category-tab.active');
+      if (activeCat && (!document.activeElement || document.activeElement === document.body)) {
+        activeCat.focus();
+      }
+      return;
+    }
+    if (gridEl.querySelector('.media-card')) {
+      this.navigator.focusFirst(gridEl);
+    } else {
+      this.navigator.focusFirst();
+    }
+  }
+
+  private renderGrid(focusMode: 'grid' | 'category' | 'source' = 'grid'): void {
     const gridEl = document.querySelector('#media-grid')!;
     if (this.isHistoryView) {
       const entries = this.getFilteredHistoryEntries();
@@ -410,7 +446,7 @@ class CvsTvApp {
             }
           </div>
         `;
-        this.navigator.focusFirst();
+        this.applyFocusMode(focusMode, gridEl);
         return;
       }
 
@@ -467,12 +503,12 @@ class CvsTvApp {
             const nextCard = remainingCards[Math.min(removedIdx, remainingCards.length - 1)];
             nextCard?.focus();
           } else {
-            document.querySelector<HTMLElement>('#history-tab-btn')?.focus();
+            document.querySelector<HTMLElement>('.source-tab[data-source-id="__history__"]')?.focus();
           }
         });
       });
 
-      this.navigator.focusFirst(gridEl);
+      this.applyFocusMode(focusMode, gridEl);
       return;
     }
 
@@ -484,10 +520,10 @@ class CvsTvApp {
     if (this.items.length === 0) {
       gridEl.innerHTML = `
         <div class="empty-state">
-          ${this.errorMsg || 'İçerik bulunamadı. Kaynak adresini "Kaynak Adresleri" menüsünden güncelleyebilirsiniz.'}
+          ${this.errorMsg || 'İçerik bulunamadı. Kaynak adresini sağ üstteki Ayarlar menüsünden güncelleyebilirsiniz.'}
         </div>
       `;
-      this.navigator.focusFirst();
+      this.applyFocusMode(focusMode, gridEl);
       return;
     }
 
@@ -516,10 +552,14 @@ class CvsTvApp {
       });
     });
 
-    this.navigator.focusFirst(gridEl);
+    this.applyFocusMode(focusMode, gridEl);
   }
 
-  private async openDetailModal(item: MediaItem, historyEntry?: WatchHistoryEntry): Promise<void> {
+  private async openDetailModal(
+    item: MediaItem,
+    historyEntry?: WatchHistoryEntry,
+    overrideSourceId?: string
+  ): Promise<void> {
     const modal = document.querySelector('#detail-modal')!;
     modal.classList.remove('hidden');
     modal.innerHTML = `
@@ -534,8 +574,17 @@ class CvsTvApp {
 
     modal.querySelector('#detail-close-btn')?.addEventListener('click', () => this.closeModals());
 
-    const targetSourceId = historyEntry?.sourceId || this.activeSourceId;
-    const source = this.sources.find((s) => s.id === targetSourceId) || this.getActiveSource();
+    const targetSourceId = overrideSourceId || historyEntry?.sourceId || this.activeSourceId;
+    const source =
+      this.sources.find((s) => s.id === targetSourceId) ||
+      (targetSourceId === 'demo'
+        ? {
+            id: 'demo',
+            name: 'Test Yayınları (HLS)',
+            baseUrl: 'https://test-streams.mux.dev',
+            enabled: true,
+          }
+        : this.getActiveSource());
     const adapter = getAdapter(source.id);
     if (!adapter) {
       modal.innerHTML = `
@@ -982,11 +1031,13 @@ class CvsTvApp {
     }
   }
 
-  private openSettingsModal(): void {
+  private async openSettingsModal(): Promise<void> {
     const modal = document.querySelector('#settings-modal')!;
     modal.classList.remove('hidden');
 
     const proxyUrl = loadProxyUrl();
+    const demoAdapter = getAdapter('demo');
+    const demoItems = demoAdapter ? await demoAdapter.fetchHome('').catch(() => []) : [];
     const itemsHtml = this.sources
       .map(
         (s) => `
@@ -1004,28 +1055,49 @@ class CvsTvApp {
       )
       .join('');
 
+    const demoHtml =
+      demoItems.length > 0
+        ? `
+          <div class="settings-section">
+            <div class="settings-section-title">Test Videoları (HLS)</div>
+            <div class="settings-test-list">
+              ${demoItems
+                .map(
+                  (d, idx) =>
+                    `<button class="btn-secondary settings-test-btn" data-demo-idx="${idx}" data-focusable="true">${d.title}</button>`
+                )
+                .join('')}
+            </div>
+          </div>
+        `
+        : '';
+
     modal.innerHTML = `
       <div class="modal-card">
         <div class="modal-header">
-          <h2>Kaynak Adreslerini Düzenle</h2>
-          <button class="btn-secondary" id="settings-cancel-btn" data-focusable="true">İptal</button>
+          <h2>Ayarlar</h2>
+          <button class="btn-secondary" id="settings-cancel-btn" data-focusable="true">Kapat</button>
         </div>
-        <div class="settings-list">
-          ${itemsHtml}
-          <div class="settings-item">
-            <label for="proxy-url-input">Proxy Adresi (Opsiyonel — Boş bırakılırsa TV doğrudan bağlanır)</label>
-            <input
-              id="proxy-url-input"
-              type="text"
-              value="${proxyUrl}"
-              placeholder="Boş = Doğrudan TV bağlantısı (PC gerektirmez)"
-              data-focusable="true"
-            />
+        <div class="settings-section">
+          <div class="settings-section-title">Kaynak Adresleri</div>
+          <div class="settings-list">
+            ${itemsHtml}
+            <div class="settings-item">
+              <label for="proxy-url-input">Proxy Adresi (Opsiyonel — Boş bırakılırsa TV doğrudan bağlanır)</label>
+              <input
+                id="proxy-url-input"
+                type="text"
+                value="${proxyUrl}"
+                placeholder="Boş = Doğrudan TV bağlantısı (PC gerektirmez)"
+                data-focusable="true"
+              />
+            </div>
+          </div>
+          <div class="settings-actions">
+            <button class="btn-primary" id="settings-save-btn" data-focusable="true">Kaydet ve Yenile</button>
           </div>
         </div>
-        <div class="settings-actions">
-          <button class="btn-primary" id="settings-save-btn" data-focusable="true">Kaydet ve Yenile</button>
-        </div>
+        ${demoHtml}
       </div>
     `;
 
@@ -1045,6 +1117,16 @@ class CvsTvApp {
       saveSources(this.sources);
       this.closeModals();
       this.loadCategory();
+    });
+
+    modal.querySelectorAll<HTMLButtonElement>('.settings-test-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.demoIdx);
+        const testItem = demoItems[idx];
+        if (!testItem) return;
+        this.closeModals();
+        this.openDetailModal(testItem, undefined, 'demo');
+      });
     });
 
     this.navigator.focusFirst(modal);

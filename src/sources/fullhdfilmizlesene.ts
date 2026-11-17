@@ -3,19 +3,18 @@ import { CategoryItem, MediaDetail, MediaItem, SourceAdapter, SubtitleTrack, Vid
 
 const FULLHD_CATEGORIES: CategoryItem[] = [
   { id: 'all', name: 'Tümü', path: '' },
-  { id: 'dublaj', name: 'Türkçe Dublaj', path: '/filmizle/turkce-dublaj-filmler-1' },
-  { id: 'altyazi', name: 'Türkçe Altyazılı', path: '/filmizle/turkce-altyazili-filmler-1' },
+  { id: 'yerli', name: 'Yerli', path: '/filmizle/yerli-filmler' },
+  { id: 'latest', name: 'Son Eklenenler', path: '/yeni-filmler' },
+  { id: 'aile', name: 'Aile', path: '/filmizle/aile-filmleri' },
+  { id: 'cizgi-film', name: 'Çizgi Filmler', path: '/filmizle/cizgi-filmler' },
+  { id: 'animasyon', name: 'Animasyon', path: '/filmizle/animasyon-filmleri-izle' },
   { id: '4k', name: '4K', path: '/filmizle/4k-filmler' },
   { id: 'imdb', name: 'IMDb Yüksek', path: '/filmizle/imdb-puani-yuksek-filmler' },
+  { id: 'komedi', name: 'Komedi', path: '/filmizle/komedi-filmleri' },
+  { id: 'macera', name: 'Macera', path: '/filmizle/macera-filmleri-izle-1' },
   { id: 'aksiyon', name: 'Aksiyon', path: '/filmizle/aksiyon-filmleri' },
   { id: 'bilim-kurgu', name: 'Bilim Kurgu', path: '/filmizle/bilim-kurgu-filmleri' },
-  { id: 'animasyon', name: 'Animasyon', path: '/filmizle/animasyon-filmleri-izle' },
-  { id: 'komedi', name: 'Komedi', path: '/filmizle/komedi-filmleri' },
-  { id: 'korku', name: 'Korku', path: '/filmizle/korku-filmleri' },
-  { id: 'dram', name: 'Dram', path: '/filmizle/dram-filmler-izle' },
-  { id: 'macera', name: 'Macera', path: '/filmizle/macera-filmleri-izle-1' },
   { id: 'fantastik', name: 'Fantastik', path: '/filmizle/fantastik-filmler' },
-  { id: 'gerilim', name: 'Gerilim', path: '/filmizle/gerilim-filmleri' },
   { id: 'belgesel', name: 'Belgesel', path: '/filmizle/belgesel-filmleri' },
 ];
 

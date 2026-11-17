@@ -2,6 +2,7 @@ import { SourceAdapter, SourceConfig } from '../types';
 import { demoAdapter } from './demo';
 import { diziyouAdapter } from './diziyou';
 import { fullhdFilmizleseneAdapter } from './fullhdfilmizlesene';
+import { kultfilmlerAdapter } from './kultfilmler';
 
 export const DEFAULT_SOURCES: SourceConfig[] = [
   {
@@ -19,17 +20,18 @@ export const DEFAULT_SOURCES: SourceConfig[] = [
     description: 'Doğrudan HLS ve Türkçe altyazılı yabancı dizi kaynağı',
   },
   {
-    id: 'demo',
-    name: 'Demo HLS (Test)',
-    baseUrl: 'https://test-streams.mux.dev',
+    id: 'kultfilmler',
+    name: 'Kült Filmler',
+    baseUrl: 'https://kultfilmler.net',
     enabled: true,
-    description: 'TV oynatıcı ve kumanda testi için yerleşik HLS yayınları',
+    description: 'Türkçe altyazılı seçkin film ve aile/animasyon arşivi',
   },
 ];
 
 const ADAPTERS: Record<string, SourceAdapter> = {
   fullhdfilmizlesene: fullhdFilmizleseneAdapter,
   diziyou: diziyouAdapter,
+  kultfilmler: kultfilmlerAdapter,
   demo: demoAdapter,
 };
 

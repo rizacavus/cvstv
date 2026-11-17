@@ -13,14 +13,16 @@ import {
 const DIZIYOU_CATEGORIES: CategoryItem[] = [
   { id: 'all', name: 'Tümü', path: '' },
   { id: 'latest', name: 'Son Eklenenler', path: '/dizi-arsivi/?filtrele=tarih&sirala=DESC' },
+  { id: 'aile', name: 'Aile', path: '/dizi-arsivi/?tur=Aile' },
+  { id: 'animasyon', name: 'Animasyon', path: '/dizi-arsivi/?tur=Animasyon' },
   { id: 'imdb7', name: 'IMDb 7+', path: '/dizi-arsivi/?filtrele=imdb&sirala=DESC&imdb=7' },
+  { id: 'komedi', name: 'Komedi', path: '/dizi-arsivi/?tur=Komedi' },
+  { id: 'macera', name: 'Macera', path: '/dizi-arsivi/?tur=Macera' },
   { id: 'aksiyon', name: 'Aksiyon', path: '/dizi-arsivi/?tur=Aksiyon' },
   { id: 'bilim-kurgu', name: 'Bilim Kurgu', path: '/dizi-arsivi/?tur=Bilim+Kurgu' },
-  { id: 'dram', name: 'Dram', path: '/dizi-arsivi/?tur=Dram' },
-  { id: 'komedi', name: 'Komedi', path: '/dizi-arsivi/?tur=Komedi' },
-  { id: 'gerilim', name: 'Gerilim', path: '/dizi-arsivi/?tur=Gerilim' },
+  { id: 'fantazi', name: 'Fantazi', path: '/dizi-arsivi/?tur=Fantazi' },
+  { id: 'belgesel', name: 'Belgesel', path: '/dizi-arsivi/?tur=Belgesel' },
   { id: 'gizem', name: 'Gizem', path: '/dizi-arsivi/?tur=Gizem' },
-  { id: 'animasyon', name: 'Animasyon', path: '/dizi-arsivi/?tur=Animasyon' },
 ];
 
 const seasonEpisodesCache = new Map<string, EpisodeItem[]>();
@@ -61,9 +63,9 @@ function extractItemsFromDoc(doc: Document, baseUrl: string): MediaItem[] {
     });
   });
 
-  // Search / Archive list cards (#list-series)
+  // Search (#list-series) & Archive (.single-item) list cards
   if (items.length === 0) {
-    const listCards = Array.from(doc.querySelectorAll('[id="list-series"]'));
+    const listCards = Array.from(doc.querySelectorAll('[id="list-series"], .single-item'));
     listCards.forEach((card, idx) => {
       const linkEl = card.querySelector('#categorytitle a[href], .cat-img a[href], a[href]') as HTMLAnchorElement | null;
       const href = linkEl?.getAttribute('href') || '';
