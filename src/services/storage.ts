@@ -255,6 +255,11 @@ export function updateWatchHistoryTrackPref(itemId: string, trackPref: TrackPref
 
 const DEFAULT_TV_PROXY = 'https://cvstv-nu.vercel.app';
 
+const LEGACY_DEFAULT_NAMES: Record<string, string> = {
+  fullhdfilmizlesene: 'FullHDFilmizlesene',
+  diziyou: 'DiziYOU',
+};
+
 export function loadSavedSources(defaults: SourceConfig[]): SourceConfig[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.SOURCES);
@@ -262,7 +267,11 @@ export function loadSavedSources(defaults: SourceConfig[]): SourceConfig[] {
     const saved = JSON.parse(raw) as SourceConfig[];
     return defaults.map((def) => {
       const match = saved.find((s) => s.id === def.id);
-      return match ? { ...def, baseUrl: match.baseUrl, enabled: match.enabled } : def;
+      if (!match) return def;
+      const savedName = match.name?.trim();
+      const name =
+        savedName && savedName !== LEGACY_DEFAULT_NAMES[def.id] ? savedName : def.name;
+      return { ...def, name, baseUrl: match.baseUrl, enabled: match.enabled };
     });
   } catch {
     return defaults;

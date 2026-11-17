@@ -2,9 +2,8 @@ import { fetchText, parseHtml, resolveUrl } from '../services/http';
 import { CategoryItem, MediaDetail, MediaItem, SourceAdapter, SubtitleTrack, VideoStream } from '../types';
 
 const FULLHD_CATEGORIES: CategoryItem[] = [
-  { id: 'all', name: 'Tümü', path: '' },
+  { id: 'latest', name: 'Yeniler', path: '' },
   { id: 'yerli', name: 'Yerli', path: '/filmizle/yerli-filmler' },
-  { id: 'latest', name: 'Son Eklenenler', path: '/yeni-filmler' },
   { id: 'aile', name: 'Aile', path: '/filmizle/aile-filmleri' },
   { id: 'cizgi-film', name: 'Çizgi Filmler', path: '/filmizle/cizgi-filmler' },
   { id: 'animasyon', name: 'Animasyon', path: '/filmizle/animasyon-filmleri-izle' },
@@ -315,7 +314,8 @@ export const fullhdFilmizleseneAdapter: SourceAdapter = {
     return FULLHD_CATEGORIES;
   },
   async fetchHome(baseUrl: string, page = 1): Promise<MediaItem[]> {
-    const url = page > 1 ? `${baseUrl.replace(/\/+$/, '')}/page/${page}/` : baseUrl;
+    const cleanBase = baseUrl.replace(/\/+$/, '');
+    const url = page > 1 ? `${cleanBase}/yeni-filmler/${page}` : baseUrl;
     const html = await fetchText(url);
     const doc = parseHtml(html);
     return extractItemsFromDoc(doc, baseUrl);

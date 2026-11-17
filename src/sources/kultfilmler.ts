@@ -2,9 +2,8 @@ import { fetchText, parseHtml, postFormText, resolveUrl } from '../services/http
 import { CategoryItem, MediaDetail, MediaItem, SourceAdapter, SubtitleTrack, VideoStream } from '../types';
 
 const KULT_CATEGORIES: CategoryItem[] = [
-  { id: 'all', name: 'Tümü', path: '' },
+  { id: 'latest', name: 'Yeniler', path: '' },
   { id: 'yerli', name: 'Yerli', path: '/film-arsivi/?tur=yerli-filmleri-izle' },
-  { id: 'latest', name: 'Son Eklenenler', path: '/film-arsivi/' },
   { id: 'aile', name: 'Aile', path: '/film-arsivi/?tur=aile-filmleri-izle' },
   { id: 'animasyon', name: 'Animasyon', path: '/film-arsivi/?tur=animasyon-filmleri-izle' },
   { id: 'imdb', name: 'IMDb En Yüksek', path: '/film-arsivi/?sort=imdb' },
@@ -150,7 +149,13 @@ export const kultfilmlerAdapter: SourceAdapter = {
     }
     const cleanBase = baseUrl.replace(/\/+$/, '');
     const cleanPath = categoryPath.startsWith('/') ? categoryPath : `/${categoryPath}`;
-    const html = await fetchText(`${cleanBase}${cleanPath}`);
+    let url = `${cleanBase}${cleanPath}`;
+    if (page > 1) {
+      const [pPath, pQuery] = cleanPath.split('?');
+      const basePath = pPath.replace(/\/+$/, '');
+      url = `${cleanBase}${basePath}/page/${page}/${pQuery ? `?${pQuery}` : ''}`;
+    }
+    const html = await fetchText(url);
     const doc = parseHtml(html);
     return extractCardsFromDoc(doc, baseUrl);
   },

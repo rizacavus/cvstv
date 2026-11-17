@@ -227,13 +227,20 @@ export const diziyouAdapter: SourceAdapter = {
     if (items.length > 0) return items;
     return this.fetchCategory!(baseUrl, DIZIYOU_CATEGORIES[1].path, 1);
   },
-  async fetchCategory(baseUrl: string, categoryPath: string): Promise<MediaItem[]> {
+  async fetchCategory(baseUrl: string, categoryPath: string, page = 1): Promise<MediaItem[]> {
     if (!categoryPath) {
+      if (page > 1) return [];
       return this.fetchHome(baseUrl);
     }
     const cleanBase = baseUrl.replace(/\/+$/, '');
     const cleanPath = categoryPath.startsWith('/') ? categoryPath : `/${categoryPath}`;
-    const html = await fetchText(`${cleanBase}${cleanPath}`);
+    let url = `${cleanBase}${cleanPath}`;
+    if (page > 1) {
+      const [pPath, pQuery] = cleanPath.split('?');
+      const basePath = pPath.replace(/\/+$/, '');
+      url = `${cleanBase}${basePath}/page/${page}/${pQuery ? `?${pQuery}` : ''}`;
+    }
+    const html = await fetchText(url);
     const doc = parseHtml(html);
     return extractItemsFromDoc(doc, baseUrl);
   },

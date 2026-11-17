@@ -1,23 +1,31 @@
 import { SourceAdapter, SourceConfig } from '../types';
 import { demoAdapter } from './demo';
+import { dizilifeAdapter } from './dizilife';
 import { diziyouAdapter } from './diziyou';
 import { fullhdFilmizleseneAdapter } from './fullhdfilmizlesene';
 import { kultfilmlerAdapter } from './kultfilmler';
 
 export const DEFAULT_SOURCES: SourceConfig[] = [
   {
-    id: 'fullhdfilmizlesene',
-    name: 'FullHDFilmizlesene',
-    baseUrl: 'https://www.fullhdfilmizlesene.now',
-    enabled: true,
-    description: 'Ana film kaynağı (adresi ayarlardan güncellenebilir)',
-  },
-  {
     id: 'diziyou',
-    name: 'DiziYOU',
+    name: 'Diziler',
     baseUrl: 'https://www.diziyou.one',
     enabled: true,
     description: 'Doğrudan HLS ve Türkçe altyazılı yabancı dizi kaynağı',
+  },
+  {
+    id: 'dizilife',
+    name: 'Dizi & Film',
+    baseUrl: 'https://dizi86.life',
+    enabled: true,
+    description: 'Hem dizi hem film kaynağı (domain numarası +1 ile hızlı güncellenir)',
+  },
+  {
+    id: 'fullhdfilmizlesene',
+    name: 'Filmler',
+    baseUrl: 'https://www.fullhdfilmizlesene.now',
+    enabled: true,
+    description: 'Ana film kaynağı (adresi ayarlardan güncellenebilir)',
   },
   {
     id: 'kultfilmler',
@@ -32,6 +40,7 @@ const ADAPTERS: Record<string, SourceAdapter> = {
   fullhdfilmizlesene: fullhdFilmizleseneAdapter,
   diziyou: diziyouAdapter,
   kultfilmler: kultfilmlerAdapter,
+  dizilife: dizilifeAdapter,
   demo: demoAdapter,
 };
 

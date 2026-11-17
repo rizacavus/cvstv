@@ -98,12 +98,87 @@ export class SpatialNavigator {
 
     const next = this.findNextElement(active, focusables, e.key);
     if (next) {
-      next.focus();
-      next.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      next.focus({ preventScroll: true });
+      this.ensureVisible(next);
     }
   }
 
+  private ensureVisible(el: HTMLElement): void {
+    const mainContent = el.closest('.main-content') as HTMLElement | null;
+    if (mainContent) {
+      const mainRect = mainContent.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      const margin = 24;
+      if (elRect.top < mainRect.top + margin) {
+        mainContent.scrollTop += elRect.top - (mainRect.top + margin);
+      } else if (elRect.bottom > mainRect.bottom - margin) {
+        mainContent.scrollTop += elRect.bottom - (mainRect.bottom - margin);
+      }
+      return;
+    }
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
   private findNextElement(
+    current: HTMLElement,
+    candidates: HTMLElement[],
+    direction: string
+  ): HTMLElement | null {
+    const grid = current.closest('#media-grid');
+    if (grid && direction === 'ArrowUp') {
+      const gridCandidates = candidates.filter((el) => el.closest('#media-grid') === grid);
+      const inGridUp = this.findDirectionalCandidate(current, gridCandidates, direction);
+      if (inGridUp) return inGridUp;
+      const nonGridCandidates = candidates.filter((el) => el.closest('#media-grid') !== grid);
+      return this.findDirectionalCandidate(current, nonGridCandidates, direction);
+    }
+
+    if (!grid && direction === 'ArrowUp' && current.closest('.sticky-subbar')) {
+      const topCandidates = candidates.filter((el) => !el.closest('.main-content'));
+      return this.findDirectionalCandidate(current, topCandidates, direction);
+    }
+
+    if (current.closest('.modal-card') && (direction === 'ArrowUp' || direction === 'ArrowDown')) {
+      return this.findNearestRowCandidate(current, candidates, direction);
+    }
+
+    return this.findDirectionalCandidate(current, candidates, direction);
+  }
+
+  private findNearestRowCandidate(
+    current: HTMLElement,
+    candidates: HTMLElement[],
+    direction: 'ArrowUp' | 'ArrowDown'
+  ): HTMLElement | null {
+    const rect = current.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+
+    const valid: { el: HTMLElement; dy: number; dxAbs: number }[] = [];
+    for (const el of candidates) {
+      if (el === current) continue;
+      const r = el.getBoundingClientRect();
+      const ex = r.left + r.width / 2;
+      const ey = r.top + r.height / 2;
+      const dy = direction === 'ArrowDown' ? ey - cy : cy - ey;
+      if (dy > 10) {
+        valid.push({ el, dy, dxAbs: Math.abs(ex - cx) });
+      }
+    }
+    if (valid.length === 0) return null;
+
+    let minDy = Infinity;
+    for (const v of valid) {
+      if (v.dy < minDy) minDy = v.dy;
+    }
+
+    // Stay strictly in the nearest vertical row band before considering horizontal alignment
+    const rowBand = valid.filter((v) => v.dy <= minDy + 28);
+    rowBand.sort((a, b) => a.dxAbs - b.dxAbs || a.dy - b.dy);
+    return rowBand[0].el;
+  }
+
+  private findDirectionalCandidate(
     current: HTMLElement,
     candidates: HTMLElement[],
     direction: string

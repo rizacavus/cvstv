@@ -3,7 +3,6 @@ import {
   TrackPreference,
   WatchHistoryEntry,
   getWatchHistoryEntry,
-  loadActiveSourceId,
   loadProxyUrl,
   loadSavedSources,
   loadTrackPreference,
@@ -11,7 +10,6 @@ import {
   loadWatchProgress,
   normalizeMediaKey,
   removeWatchHistoryEntry,
-  saveActiveSourceId,
   saveProxyUrl,
   saveSources,
   saveTrackPreference,
@@ -34,6 +32,10 @@ class CvsTvApp {
   private historyEntries: WatchHistoryEntry[] = [];
   private items: MediaItem[] = [];
   private isLoading = false;
+  private isLoadingMore = false;
+  private hasMorePages = true;
+  private currentPage = 1;
+  private loadGeneration = 0;
   private errorMsg = '';
   private lastFocusedCard: HTMLElement | null = null;
 
@@ -42,10 +44,9 @@ class CvsTvApp {
 
   constructor() {
     this.sources = loadSavedSources(DEFAULT_SOURCES);
-    this.activeSourceId = loadActiveSourceId(this.sources[0].id);
-    if (!this.sources.some((s) => s.id === this.activeSourceId)) {
-      this.activeSourceId = this.sources[0].id;
-    }
+    this.activeSourceId =
+      this.sources.find((s) => s.id === 'fullhdfilmizlesene')?.id || this.sources[0].id;
+    this.resetActiveCategoryToFirst();
     this.navigator = new SpatialNavigator({
       onBack: () => this.handleBack(),
     });
@@ -66,6 +67,7 @@ class CvsTvApp {
             <input type="search" id="search-input" class="search-input" placeholder="Film veya dizi ara (OK)..." />
           </form>
           <button id="clear-search-btn" class="btn-secondary hidden" data-focusable="true">Temizle</button>
+          <button id="history-btn" class="source-tab history-tab" data-source-id="__history__" data-focusable="true">Geçmiş</button>
           <button id="settings-btn" class="btn-secondary btn-icon" aria-label="Ayarlar" title="Ayarlar" data-focusable="true">
             <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="3"></circle>
@@ -80,6 +82,7 @@ class CvsTvApp {
       </div>
       <main class="main-content">
         <div class="media-grid" id="media-grid"></div>
+        <div class="grid-load-more hidden" id="grid-load-more"></div>
       </main>
       <div class="modal-overlay hidden" id="detail-modal"></div>
       <div class="modal-overlay hidden" id="settings-modal"></div>
@@ -147,6 +150,14 @@ class CvsTvApp {
       triggerSearch();
     });
 
+    searchInput.addEventListener('focus', () => {
+      searchForm.classList.add('editing');
+    });
+
+    searchInput.addEventListener('blur', () => {
+      searchForm.classList.remove('editing');
+    });
+
     searchInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.keyCode === 65376) {
         e.preventDefault();
@@ -173,11 +184,42 @@ class CvsTvApp {
       this.clearSearch();
     });
 
+    const historyBtn = document.querySelector('#history-btn') as HTMLButtonElement | null;
+    historyBtn?.addEventListener('click', () => this.openHistoryTab());
+
     settingsBtn.addEventListener('click', () => this.openSettingsModal());
+
+    const mainContent = document.querySelector<HTMLElement>('.main-content');
+    const gridEl = document.querySelector<HTMLElement>('#media-grid');
+    if (gridEl) {
+      gridEl.addEventListener('focusin', (e) => {
+        const card = (e.target as HTMLElement | null)?.closest?.('.media-card') as HTMLElement | null;
+        if (!card || card.dataset.index === undefined) return;
+        const idx = Number(card.dataset.index);
+        if (idx >= Math.max(0, this.items.length - 6)) {
+          void this.loadNextPage();
+        }
+      });
+    }
+    if (mainContent) {
+      mainContent.addEventListener('scroll', () => {
+        if (mainContent.scrollTop + mainContent.clientHeight >= mainContent.scrollHeight - 250) {
+          void this.loadNextPage();
+        }
+      });
+    }
   }
 
   private getActiveSource(): SourceConfig {
     return this.sources.find((s) => s.id === this.activeSourceId) || this.sources[0];
+  }
+
+  private resetActiveCategoryToFirst(): void {
+    const adapter = getAdapter(this.activeSourceId);
+    const categories = adapter?.getCategories ? adapter.getCategories() : [];
+    const first = categories[0];
+    this.activeCategoryId = first ? first.id : 'all';
+    this.activeCategoryPath = first ? first.path : '';
   }
 
   private formatTimeShort(sec: number): string {
@@ -199,6 +241,20 @@ class CvsTvApp {
     }
   }
 
+  private openHistoryTab(): void {
+    if (this.isHistoryView) return;
+    this.isHistoryView = true;
+    this.activeSearchQuery = '';
+    const searchInput = document.querySelector<HTMLInputElement>('#search-input');
+    if (searchInput) searchInput.value = '';
+    this.historyEntries = loadWatchHistory();
+    this.renderSourceTabs();
+    document.querySelector<HTMLElement>('#history-btn')?.focus();
+    this.renderCategoryBar();
+    this.updateSearchUi();
+    this.renderGrid('source');
+  }
+
   private renderSourceTabs(): void {
     const tabsEl = document.querySelector('#source-tabs')!;
     const sourceButtonsHtml = this.sources
@@ -212,43 +268,21 @@ class CvsTvApp {
       `
       )
       .join('');
-    const historyButtonHtml = `
-      <button
-        class="source-tab ${this.isHistoryView ? 'active' : ''}"
-        data-source-id="__history__"
-        data-focusable="true"
-      >Geçmiş</button>
-    `;
-    tabsEl.innerHTML = `${sourceButtonsHtml}${historyButtonHtml}`;
+    tabsEl.innerHTML = sourceButtonsHtml;
+
+    const historyBtn = document.querySelector('#history-btn');
+    historyBtn?.classList.toggle('active', this.isHistoryView);
 
     tabsEl.querySelectorAll<HTMLButtonElement>('.source-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.sourceId!;
-        if (id === '__history__') {
-          if (!this.isHistoryView) {
-            this.isHistoryView = true;
-            this.activeSearchQuery = '';
-            const searchInput = document.querySelector<HTMLInputElement>('#search-input');
-            if (searchInput) searchInput.value = '';
-            this.historyEntries = loadWatchHistory();
-            this.renderSourceTabs();
-            tabsEl.querySelector<HTMLElement>('.source-tab.active')?.focus();
-            this.renderCategoryBar();
-            this.updateSearchUi();
-            this.renderGrid('source');
-          }
-          return;
-        }
-
         if (this.isHistoryView || id !== this.activeSourceId) {
           this.isHistoryView = false;
           this.activeSourceId = id;
-          this.activeCategoryId = 'all';
-          this.activeCategoryPath = '';
+          this.resetActiveCategoryToFirst();
           this.activeSearchQuery = '';
           const searchInput = document.querySelector<HTMLInputElement>('#search-input');
           if (searchInput) searchInput.value = '';
-          saveActiveSourceId(id);
           this.renderSourceTabs();
           tabsEl.querySelector<HTMLElement>('.source-tab.active')?.focus();
           this.renderCategoryBar();
@@ -347,7 +381,26 @@ class CvsTvApp {
     this.loadCategory();
   }
 
+  private updateLoadMoreUi(): void {
+    const el = document.querySelector('#grid-load-more');
+    if (!el) return;
+    if (!this.isHistoryView && !this.activeSearchQuery && this.isLoadingMore) {
+      el.textContent = 'Sonraki sayfa yükleniyor...';
+      el.classList.remove('hidden');
+    } else {
+      el.textContent = '';
+      el.classList.add('hidden');
+    }
+  }
+
   private async loadCategory(focusMode: 'grid' | 'category' | 'source' = 'grid'): Promise<void> {
+    this.loadGeneration += 1;
+    const gen = this.loadGeneration;
+    this.currentPage = 1;
+    this.isLoadingMore = false;
+    this.hasMorePages = !this.isHistoryView;
+    this.updateLoadMoreUi();
+
     if (this.isHistoryView) {
       this.historyEntries = loadWatchHistory();
       this.renderCategoryBar();
@@ -366,20 +419,83 @@ class CvsTvApp {
     this.renderGrid(focusMode);
 
     try {
-      this.items = adapter.fetchCategory
+      const firstPage = adapter.fetchCategory
         ? await adapter.fetchCategory(source.baseUrl, this.activeCategoryPath, 1)
         : await adapter.fetchHome(source.baseUrl, 1);
+      if (gen !== this.loadGeneration) return;
+      this.items = firstPage;
+      this.hasMorePages = firstPage.length > 0;
     } catch (err) {
+      if (gen !== this.loadGeneration) return;
       this.items = [];
+      this.hasMorePages = false;
       this.errorMsg = `Bağlantı hatası (${source.baseUrl}): ${(err as Error).message}`;
     } finally {
-      this.isLoading = false;
-      this.updateSearchUi();
-      this.renderGrid(focusMode);
+      if (gen === this.loadGeneration) {
+        this.isLoading = false;
+        this.updateSearchUi();
+        this.renderGrid(focusMode);
+      }
+    }
+  }
+
+  private async loadNextPage(): Promise<void> {
+    if (
+      this.isLoading ||
+      this.isLoadingMore ||
+      !this.hasMorePages ||
+      this.isHistoryView ||
+      this.activeSearchQuery
+    ) {
+      return;
+    }
+
+    const source = this.getActiveSource();
+    const adapter = getAdapter(source.id);
+    if (!adapter) return;
+
+    const gen = this.loadGeneration;
+    const nextPage = this.currentPage + 1;
+    this.isLoadingMore = true;
+    this.updateLoadMoreUi();
+
+    try {
+      const nextItems = adapter.fetchCategory
+        ? await adapter.fetchCategory(source.baseUrl, this.activeCategoryPath, nextPage)
+        : await adapter.fetchHome(source.baseUrl, nextPage);
+      if (gen !== this.loadGeneration) return;
+
+      const existingUrls = new Set(this.items.map((item) => item.url));
+      const freshItems = nextItems.filter((item) => !existingUrls.has(item.url));
+      if (freshItems.length === 0) {
+        this.hasMorePages = false;
+        return;
+      }
+
+      const startIdx = this.items.length;
+      this.currentPage = nextPage;
+      this.items.push(...freshItems);
+      this.appendCardsToGrid(freshItems, startIdx);
+    } catch {
+      if (gen === this.loadGeneration) {
+        this.hasMorePages = false;
+      }
+    } finally {
+      if (gen === this.loadGeneration) {
+        this.isLoadingMore = false;
+        this.updateLoadMoreUi();
+      }
     }
   }
 
   private async performSearch(query: string): Promise<void> {
+    this.loadGeneration += 1;
+    const gen = this.loadGeneration;
+    this.currentPage = 1;
+    this.isLoadingMore = false;
+    this.hasMorePages = false;
+    this.updateLoadMoreUi();
+
     if (this.isHistoryView) {
       this.activeSearchQuery = query;
       this.updateSearchUi();
@@ -399,20 +515,60 @@ class CvsTvApp {
     this.renderGrid();
 
     try {
-      this.items = await adapter.search(source.baseUrl, query);
+      const found = await adapter.search(source.baseUrl, query);
+      if (gen !== this.loadGeneration) return;
+      this.items = found;
     } catch (err) {
+      if (gen !== this.loadGeneration) return;
       this.items = [];
       this.errorMsg = `Arama hatası: ${(err as Error).message}`;
     } finally {
-      this.isLoading = false;
-      this.updateSearchUi();
-      this.renderGrid();
+      if (gen === this.loadGeneration) {
+        this.isLoading = false;
+        this.updateSearchUi();
+        this.renderGrid();
+      }
     }
+  }
+
+  private createMediaCardMarkup(item: MediaItem, idx: number): string {
+    return `
+      <div role="button" tabindex="0" class="media-card" data-index="${idx}" data-focusable="true">
+        <div class="media-poster-wrap">
+          <img class="media-poster" src="${item.poster}" alt="${item.title}" />
+          ${item.quality ? `<span class="media-badge">${item.quality}</span>` : ''}
+        </div>
+        <div class="media-info">
+          <div class="media-title">${item.title}</div>
+          <div class="media-meta">${[item.year, item.rating ? `IMDb ${item.rating}` : ''].filter(Boolean).join(' • ')}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  private bindCardClicks(cards: Iterable<HTMLElement>): void {
+    Array.from(cards).forEach((card) => {
+      card.addEventListener('click', () => {
+        this.lastFocusedCard = card;
+        const idx = Number(card.dataset.index);
+        this.openDetailModal(this.items[idx]);
+      });
+    });
+  }
+
+  private appendCardsToGrid(newItems: MediaItem[], startIdx: number): void {
+    const gridEl = document.querySelector('#media-grid');
+    if (!gridEl || newItems.length === 0) return;
+    const temp = document.createElement('div');
+    temp.innerHTML = newItems.map((item, offset) => this.createMediaCardMarkup(item, startIdx + offset)).join('');
+    const createdCards = Array.from(temp.querySelectorAll<HTMLElement>('.media-card'));
+    createdCards.forEach((card) => gridEl.appendChild(card));
+    this.bindCardClicks(createdCards);
   }
 
   private applyFocusMode(focusMode: 'grid' | 'category' | 'source', gridEl: Element): void {
     if (focusMode === 'source') {
-      const activeSource = document.querySelector<HTMLElement>('#source-tabs .source-tab.active');
+      const activeSource = document.querySelector<HTMLElement>('.topbar .source-tab.active');
       if (activeSource && (!document.activeElement || document.activeElement === document.body)) {
         activeSource.focus();
       }
@@ -527,30 +683,8 @@ class CvsTvApp {
       return;
     }
 
-    gridEl.innerHTML = this.items
-      .map(
-        (item, idx) => `
-        <div role="button" tabindex="0" class="media-card" data-index="${idx}" data-focusable="true">
-          <div class="media-poster-wrap">
-            <img class="media-poster" src="${item.poster}" alt="${item.title}" />
-            ${item.quality ? `<span class="media-badge">${item.quality}</span>` : ''}
-          </div>
-          <div class="media-info">
-            <div class="media-title">${item.title}</div>
-            <div class="media-meta">${[item.year, item.rating ? `IMDb ${item.rating}` : ''].filter(Boolean).join(' • ')}</div>
-          </div>
-        </div>
-      `
-      )
-      .join('');
-
-    gridEl.querySelectorAll<HTMLElement>('.media-card').forEach((card) => {
-      card.addEventListener('click', () => {
-        this.lastFocusedCard = card;
-        const idx = Number(card.dataset.index);
-        this.openDetailModal(this.items[idx]);
-      });
-    });
+    gridEl.innerHTML = this.items.map((item, idx) => this.createMediaCardMarkup(item, idx)).join('');
+    this.bindCardClicks(gridEl.querySelectorAll<HTMLElement>('.media-card'));
 
     this.applyFocusMode(focusMode, gridEl);
   }
@@ -1039,20 +1173,41 @@ class CvsTvApp {
     const demoAdapter = getAdapter('demo');
     const demoItems = demoAdapter ? await demoAdapter.fetchHome('').catch(() => []) : [];
     const itemsHtml = this.sources
-      .map(
-        (s) => `
-        <div class="settings-item">
-          <label for="src-url-${s.id}">${s.name}</label>
-          <input
-            id="src-url-${s.id}"
-            type="text"
-            value="${s.baseUrl}"
-            data-source-id="${s.id}"
-            data-focusable="true"
-          />
+      .map((s) => {
+        const hasHostDigits = /\d+/.test(s.baseUrl.replace(/^https?:\/\//i, '').split('/')[0] || '');
+        const incBtnHtml = hasHostDigits
+          ? `<button class="btn-secondary settings-inc-btn" data-inc-source-id="${s.id}" title="Site adresindeki sayıyı 1 artır" data-focusable="true">+1</button>`
+          : '';
+        return `
+        <div class="settings-item settings-row">
+          <div class="settings-input-box settings-name-box" tabindex="0" data-focusable="true">
+            <input
+              id="src-name-${s.id}"
+              class="settings-input"
+              type="text"
+              tabindex="-1"
+              readonly
+              value="${s.name}"
+              placeholder="Menü Adı"
+              data-source-name-id="${s.id}"
+            />
+          </div>
+          <div class="settings-input-box settings-url-box" tabindex="0" data-focusable="true">
+            <input
+              id="src-url-${s.id}"
+              class="settings-input"
+              type="text"
+              tabindex="-1"
+              readonly
+              value="${s.baseUrl}"
+              placeholder="https://..."
+              data-source-url-id="${s.id}"
+            />
+          </div>
+          ${incBtnHtml}
         </div>
-      `
-      )
+      `;
+      })
       .join('');
 
     const demoHtml =
@@ -1079,18 +1234,22 @@ class CvsTvApp {
           <button class="btn-secondary" id="settings-cancel-btn" data-focusable="true">Kapat</button>
         </div>
         <div class="settings-section">
-          <div class="settings-section-title">Kaynak Adresleri</div>
+          <div class="settings-section-title">Kaynak Adları ve Adresleri (OK ile düzenleyin)</div>
           <div class="settings-list">
             ${itemsHtml}
-            <div class="settings-item">
-              <label for="proxy-url-input">Proxy Adresi (Opsiyonel — Boş bırakılırsa TV doğrudan bağlanır)</label>
-              <input
-                id="proxy-url-input"
-                type="text"
-                value="${proxyUrl}"
-                placeholder="Boş = Doğrudan TV bağlantısı (PC gerektirmez)"
-                data-focusable="true"
-              />
+            <div class="settings-item settings-row">
+              <span class="settings-row-label">Proxy Adresi</span>
+              <div class="settings-input-box settings-url-box" tabindex="0" data-focusable="true">
+                <input
+                  id="proxy-url-input"
+                  class="settings-input"
+                  type="text"
+                  tabindex="-1"
+                  readonly
+                  value="${proxyUrl}"
+                  placeholder="Boş = Doğrudan TV bağlantısı"
+                />
+              </div>
             </div>
           </div>
           <div class="settings-actions">
@@ -1101,10 +1260,71 @@ class CvsTvApp {
       </div>
     `;
 
+    modal.querySelectorAll<HTMLElement>('.settings-input-box').forEach((box) => {
+      const input = box.querySelector<HTMLInputElement>('input');
+      if (!input) return;
+
+      const openKeyboard = () => {
+        box.classList.add('editing');
+        input.readOnly = false;
+        input.focus();
+        input.click();
+      };
+
+      const finishEditing = (restoreFocus: boolean) => {
+        input.readOnly = true;
+        box.classList.remove('editing');
+        if (restoreFocus) {
+          box.focus();
+        }
+      };
+
+      box.addEventListener('click', () => {
+        openKeyboard();
+      });
+
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.keyCode === 65376 || e.keyCode === 65385 || e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          input.blur();
+          finishEditing(true);
+        }
+      });
+
+      input.addEventListener('blur', () => {
+        finishEditing(false);
+      });
+    });
+
+    modal.querySelectorAll<HTMLButtonElement>('.settings-inc-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.incSourceId;
+        if (!id) return;
+        const urlInput = modal.querySelector<HTMLInputElement>(`#src-url-${id}`);
+        if (!urlInput) return;
+        const bumped = this.incrementHostnameNumber(urlInput.value);
+        if (!bumped) return;
+        urlInput.value = bumped;
+        const target = this.sources.find((s) => s.id === id);
+        if (target) {
+          target.baseUrl = bumped;
+          saveSources(this.sources);
+        }
+      });
+    });
+
     modal.querySelector('#settings-cancel-btn')?.addEventListener('click', () => this.closeModals());
     modal.querySelector('#settings-save-btn')?.addEventListener('click', () => {
-      modal.querySelectorAll<HTMLInputElement>('input[data-source-id]').forEach((input) => {
-        const id = input.dataset.sourceId!;
+      modal.querySelectorAll<HTMLInputElement>('input[data-source-name-id]').forEach((input) => {
+        const id = input.dataset.sourceNameId!;
+        const target = this.sources.find((s) => s.id === id);
+        if (target && input.value.trim()) {
+          target.name = input.value.trim();
+        }
+      });
+      modal.querySelectorAll<HTMLInputElement>('input[data-source-url-id]').forEach((input) => {
+        const id = input.dataset.sourceUrlId!;
         const target = this.sources.find((s) => s.id === id);
         if (target && input.value.trim()) {
           target.baseUrl = input.value.trim().replace(/\/+$/, '');
@@ -1116,6 +1336,8 @@ class CvsTvApp {
       }
       saveSources(this.sources);
       this.closeModals();
+      this.renderSourceTabs();
+      this.renderCategoryBar();
       this.loadCategory();
     });
 
@@ -1156,6 +1378,18 @@ class CvsTvApp {
       return;
     }
     this.navigator.focusFirst(document.querySelector('#media-grid') || document);
+  }
+
+  private incrementHostnameNumber(rawUrl: string): string | null {
+    try {
+      const u = new URL(rawUrl.trim());
+      const nextHost = u.hostname.replace(/(\d+)(?!.*\d)/, (num) => String(Number(num) + 1));
+      if (nextHost === u.hostname) return null;
+      u.hostname = nextHost;
+      return u.toString().replace(/\/+$/, '');
+    } catch {
+      return rawUrl.replace(/(\d+)(?!.*\d)/, (num) => String(Number(num) + 1));
+    }
   }
 
   private findPreferredStreamIndex(

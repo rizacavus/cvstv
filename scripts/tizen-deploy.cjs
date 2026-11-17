@@ -102,11 +102,15 @@ async function main() {
     '/home/owner/share/tmp/sdk_tools/tmp/',
   ]);
 
-  console.log('[tizen] Eski surum varsa kaldiriliyor...');
-  try {
-    await runSdb(sdbExec, ['-s', deviceTarget, 'shell', '0', 'vd_appuninstall', `${APP_ID}.${APP_NAME}`]);
-  } catch {
-    // Ilk yuklemede eski surum olmayabilir
+  if (process.argv.includes('--clean')) {
+    console.log('[tizen] Eski surum kaldiriliyor (--clean)...');
+    try {
+      await runSdb(sdbExec, ['-s', deviceTarget, 'shell', '0', 'vd_appuninstall', `${APP_ID}.${APP_NAME}`]);
+    } catch {
+      // Ilk yuklemede eski surum olmayabilir
+    }
+  } else {
+    console.log('[tizen] Gecmis ve ayarlar korunarak guncelleme kuruluyor...');
   }
 
   console.log("[tizen] Uygulama TV'ye kuruluyor...");
