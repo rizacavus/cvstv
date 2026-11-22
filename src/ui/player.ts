@@ -164,6 +164,15 @@ export class VideoPlayer {
   private subtitleCache = new Map<string, SubtitleCue[]>();
   private subtitleTickTimer: number | null = null;
   private proxyFallbackTried = false;
+  private touchHoldTimer: number | null = null;
+  private touchScrubTimer: number | null = null;
+  private gestureBadgeTimer: number | null = null;
+  private touchHoldActive = false;
+  private touchHoldDir: -1 | 0 | 1 = 0;
+  private touchHoldSpeed = 2;
+  private touchHoldPrevMuted = false;
+  private touchHoldWasPlaying = false;
+  private lastTouchGestureAt = 0;
   private onClose: () => void;
   private onProgressCallback?: (positionSec: number, durationSec: number) => void;
   private onEndedCallback?: () => void;
@@ -178,6 +187,8 @@ export class VideoPlayer {
   private renderOsdMarkup(title: string): string {
     return `
       <div class="player-subtitle" id="player-subtitle"></div>
+      <div class="player-gesture-badge" id="player-gesture-badge"></div>
+      <button type="button" class="player-close-btn" id="player-close-btn" data-action="close" tabindex="-1">✕ Kapat</button>
       <div class="player-osd" id="player-osd">
         <div class="player-osd-row">
           <span class="player-osd-title">${this.escapeHtml(title)}</span>
@@ -187,35 +198,309 @@ export class VideoPlayer {
           <div class="player-progress-fill" id="player-progress-fill"></div>
         </div>
         <div class="player-touch-controls" id="player-touch-controls">
-          <button type="button" class="player-ctrl-btn" data-action="close" tabindex="-1">✕ Kapat</button>
-          <button type="button" class="player-ctrl-btn" data-action="rew" tabindex="-1">⏪ 10sn</button>
-          <button type="button" class="player-ctrl-btn player-ctrl-primary" data-action="toggle" tabindex="-1">⏯ Oynat / Duraklat</button>
-          <button type="button" class="player-ctrl-btn" data-action="fwd" tabindex="-1">10sn ⏩</button>
-          <button type="button" class="player-ctrl-btn" data-action="audio" tabindex="-1">🔊 Ses</button>
-          <button type="button" class="player-ctrl-btn" data-action="sub" tabindex="-1">💬 Altyazı</button>
+          <div class="player-ctrl-side player-ctrl-side-left">
+            <button type="button" class="player-ctrl-btn" data-action="audio" tabindex="-1">🔊 Ses</button>
+          </div>
+          <div class="player-ctrl-center">
+            <button type="button" class="player-ctrl-btn" data-action="rew" tabindex="-1">⏪ 10sn</button>
+            <button type="button" class="player-ctrl-btn player-ctrl-primary" data-action="toggle" tabindex="-1"><span class="ctrl-label-full">⏯ Oynat / Duraklat</span><span class="ctrl-label-short">⏯</span></button>
+            <button type="button" class="player-ctrl-btn" data-action="fwd" tabindex="-1">10sn ⏩</button>
+          </div>
+          <div class="player-ctrl-side player-ctrl-side-right">
+            <button type="button" class="player-ctrl-btn" data-action="sub" tabindex="-1">💬 Altyazı</button>
+          </div>
         </div>
         <div class="player-osd-hints" id="player-osd-hints"></div>
       </div>
     `;
   }
 
+  private showGestureBadge(text: string, autoHideMs = 0): void {
+    const badge = this.container.querySelector<HTMLElement>('#player-gesture-badge');
+    if (!badge) return;
+    badge.textContent = text;
+    badge.classList.add('visible');
+    if (this.gestureBadgeTimer !== null) {
+      window.clearTimeout(this.gestureBadgeTimer);
+      this.gestureBadgeTimer = null;
+    }
+    if (autoHideMs > 0) {
+      this.gestureBadgeTimer = window.setTimeout(() => {
+        badge.classList.remove('visible');
+        this.gestureBadgeTimer = null;
+      }, autoHideMs);
+    }
+  }
+
+  private hideGestureBadge(): void {
+    if (this.gestureBadgeTimer !== null) {
+      window.clearTimeout(this.gestureBadgeTimer);
+      this.gestureBadgeTimer = null;
+    }
+    const badge = this.container.querySelector<HTMLElement>('#player-gesture-badge');
+    if (badge) badge.classList.remove('visible');
+  }
+
+  private clearTouchHold(restorePlayback = true): void {
+    if (this.touchHoldTimer !== null) {
+      window.clearTimeout(this.touchHoldTimer);
+      this.touchHoldTimer = null;
+    }
+    if (this.touchScrubTimer !== null) {
+      window.clearInterval(this.touchScrubTimer);
+      this.touchScrubTimer = null;
+    }
+    if (!this.touchHoldActive) {
+      this.touchHoldDir = 0;
+      this.touchHoldSpeed = 2;
+      return;
+    }
+    this.touchHoldActive = false;
+    this.touchHoldDir = 0;
+    this.touchHoldSpeed = 2;
+    this.hideGestureBadge();
+
+    if (restorePlayback && this.videoEl) {
+      try {
+        this.videoEl.playbackRate = 1;
+      } catch {
+        // Ignore
+      }
+      this.videoEl.muted = this.touchHoldPrevMuted;
+      if (this.touchHoldWasPlaying && this.videoEl.paused) {
+        this.videoEl.play().catch(() => {});
+      }
+      this.persistProgress();
+      this.refreshOsdProgress();
+    }
+  }
+
+  private applyTouchHoldSpeed(dir: -1 | 1, speed: number): void {
+    const clamped = Math.min(10, Math.max(2, Math.round(speed)));
+    this.touchHoldSpeed = clamped;
+    this.showGestureBadge(dir > 0 ? `⏩ ${clamped}x` : `⏪ ${clamped}x`, 0);
+
+    const video = this.videoEl;
+    if (!video) return;
+
+    if (dir > 0 && clamped <= 4) {
+      if (this.touchScrubTimer !== null) {
+        window.clearInterval(this.touchScrubTimer);
+        this.touchScrubTimer = null;
+      }
+      video.muted = this.touchHoldPrevMuted;
+      if (video.paused) {
+        video.play().catch(() => {});
+      }
+      try {
+        video.playbackRate = clamped;
+      } catch {
+        // Fallback to scrub interval if playbackRate is unsupported
+      }
+      this.refreshOsdProgress();
+      return;
+    }
+
+    // For fast-forward 5x..10x or any rewind (-2x..-10x), scrub smoothly on interval
+    try {
+      video.playbackRate = 1;
+    } catch {
+      // Ignore
+    }
+    video.muted = true;
+    if (this.touchScrubTimer === null) {
+      this.touchScrubTimer = window.setInterval(() => {
+        if (!this.videoEl || !this.touchHoldActive || this.touchHoldDir === 0) return;
+        const stepSec = this.touchHoldSpeed * 0.2;
+        if (this.touchHoldDir > 0) {
+          const maxDur = isFinite(this.videoEl.duration) ? this.videoEl.duration : Infinity;
+          this.videoEl.currentTime = Math.min(maxDur, this.videoEl.currentTime + stepSec);
+        } else {
+          this.videoEl.currentTime = Math.max(0, this.videoEl.currentTime - stepSec);
+        }
+        this.refreshOsdProgress();
+      }, 200);
+    }
+  }
+
   private bindTouchControls(): void {
     const wrapper = this.container.querySelector<HTMLElement>('.player-wrapper');
     const osd = this.container.querySelector<HTMLElement>('#player-osd');
+    const closeBtn = this.container.querySelector<HTMLButtonElement>('#player-close-btn');
     const track = this.container.querySelector<HTMLElement>('#player-progress-track');
     const controls = this.container.querySelector<HTMLElement>('#player-touch-controls');
 
+    if (closeBtn) {
+      closeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.close();
+      });
+    }
+
     if (wrapper && osd) {
+      // Desktop / non-touch click toggles OSD
       wrapper.addEventListener('click', (e) => {
+        if (Date.now() - this.lastTouchGestureAt < 500) return;
         const target = e.target as HTMLElement | null;
-        if (target && target.closest('#player-osd')) return;
+        if (target && target.closest('#player-osd, #player-close-btn')) return;
         if (osd.classList.contains('visible')) {
           osd.classList.remove('visible');
+          closeBtn?.classList.remove('visible');
         } else {
           const paused = this.videoEl ? this.videoEl.paused : false;
           this.showOsd(paused ? 'Duraklatıldı' : 'Oynatılıyor', paused ? 0 : 3500);
         }
       });
+
+      // Touch gestures:
+      // - Tap left (<38%): rewind 10s
+      // - Tap center (38%..62%): play/pause
+      // - Tap right (>62%): forward 10s
+      // - Hold right (>62%): 2x fast-forward; slide further right up to 10x
+      // - Hold left (<38%): 2x fast-rewind; slide further left up to 10x
+      let activeTouchId: number | null = null;
+      let startX = 0;
+      let startY = 0;
+      let movedTooFarForTap = false;
+      let startedInUi = false;
+
+      const getZone = (clientX: number, rect: DOMRect): -1 | 0 | 1 => {
+        if (rect.width <= 0) return 0;
+        const ratio = (clientX - rect.left) / rect.width;
+        if (ratio < 0.38) return -1;
+        if (ratio > 0.62) return 1;
+        return 0;
+      };
+
+      wrapper.addEventListener(
+        'touchstart',
+        (e) => {
+          const target = e.target as HTMLElement | null;
+          if (target && target.closest('#player-osd, #player-close-btn')) {
+            startedInUi = true;
+            return;
+          }
+          if (e.touches.length !== 1) {
+            this.clearTouchHold(true);
+            activeTouchId = null;
+            return;
+          }
+          startedInUi = false;
+          const touch = e.touches[0];
+          activeTouchId = touch.identifier;
+          startX = touch.clientX;
+          startY = touch.clientY;
+          movedTooFarForTap = false;
+          this.clearTouchHold(false);
+
+          const rect = wrapper.getBoundingClientRect();
+          const zone = getZone(startX, rect);
+          if (zone !== 0 && this.videoEl) {
+            this.touchHoldTimer = window.setTimeout(() => {
+              this.touchHoldTimer = null;
+              if (activeTouchId === null || !this.videoEl) return;
+              this.touchHoldActive = true;
+              this.touchHoldDir = zone;
+              this.touchHoldPrevMuted = this.videoEl.muted;
+              this.touchHoldWasPlaying = !this.videoEl.paused;
+              this.applyTouchHoldSpeed(zone, 2);
+            }, 260);
+          }
+        },
+        { passive: true }
+      );
+
+      wrapper.addEventListener(
+        'touchmove',
+        (e) => {
+          if (startedInUi || activeTouchId === null) return;
+          let touch: Touch | null = null;
+          for (let i = 0; i < e.touches.length; i++) {
+            if (e.touches[i].identifier === activeTouchId) {
+              touch = e.touches[i];
+              break;
+            }
+          }
+          if (!touch) return;
+
+          const dx = touch.clientX - startX;
+          const dy = touch.clientY - startY;
+          if (Math.abs(dx) > 18 || Math.abs(dy) > 18) {
+            movedTooFarForTap = true;
+          }
+
+          if (this.touchHoldActive && this.touchHoldDir !== 0) {
+            const rect = wrapper.getBoundingClientRect();
+            const slidePx = this.touchHoldDir > 0 ? Math.max(0, dx) : Math.max(0, -dx);
+            const availableSpan =
+              this.touchHoldDir > 0 ? rect.right - startX : startX - rect.left;
+            const maxTravel = Math.max(70, Math.min(180, availableSpan * 0.9));
+            const ratio = Math.min(1, slidePx / maxTravel);
+            const speed = 2 + Math.round(ratio * 8);
+            if (speed !== this.touchHoldSpeed) {
+              this.applyTouchHoldSpeed(this.touchHoldDir, speed);
+            }
+          } else if (Math.abs(dy) > 28 && this.touchHoldTimer !== null) {
+            window.clearTimeout(this.touchHoldTimer);
+            this.touchHoldTimer = null;
+          }
+        },
+        { passive: true }
+      );
+
+      const handleTouchEnd = (e: TouchEvent) => {
+        if (startedInUi) {
+          startedInUi = false;
+          return;
+        }
+        if (activeTouchId === null) return;
+        let endedTouch: Touch | null = null;
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          if (e.changedTouches[i].identifier === activeTouchId) {
+            endedTouch = e.changedTouches[i];
+            break;
+          }
+        }
+        if (!endedTouch) return;
+
+        activeTouchId = null;
+        this.lastTouchGestureAt = Date.now();
+
+        if (this.touchHoldActive) {
+          this.clearTouchHold(true);
+          return;
+        }
+
+        if (this.touchHoldTimer !== null) {
+          window.clearTimeout(this.touchHoldTimer);
+          this.touchHoldTimer = null;
+        }
+
+        if (movedTooFarForTap) return;
+
+        const rect = wrapper.getBoundingClientRect();
+        const zone = getZone(endedTouch.clientX, rect);
+        if (zone === 0) {
+          this.togglePlayPause();
+        } else if (zone < 0) {
+          this.applySeek(-1);
+          this.showGestureBadge('⏪ -10sn', 900);
+        } else {
+          this.applySeek(1);
+          this.showGestureBadge('⏩ +10sn', 900);
+        }
+      };
+
+      wrapper.addEventListener('touchend', handleTouchEnd, { passive: true });
+      wrapper.addEventListener(
+        'touchcancel',
+        () => {
+          activeTouchId = null;
+          startedInUi = false;
+          this.clearTouchHold(true);
+        },
+        { passive: true }
+      );
     }
 
     if (track) {
@@ -365,6 +650,7 @@ export class VideoPlayer {
           ${this.renderOsdMarkup(title)}
         </div>
       `;
+      this.bindTouchControls();
       this.showOsd('Yükleniyor...');
       return;
     }
@@ -379,6 +665,7 @@ export class VideoPlayer {
           ${this.renderOsdMarkup(title)}
         </div>
       `;
+      this.bindTouchControls();
       this.showOsd('Yayın hazırlanıyor...', 5000);
 
       void this.resolveCompatibleHlsUrl(resolvedStream.url).then((compatibleUrl) => {
@@ -799,6 +1086,8 @@ export class VideoPlayer {
   }
 
   private destroyMedia(): void {
+    this.clearTouchHold(false);
+    this.hideGestureBadge();
     this.persistProgress();
     this.resetSeekHold();
     if (this.progressSaveTimer !== null) {
@@ -1187,11 +1476,13 @@ export class VideoPlayer {
   private showOsd(label: string, durationMs = 2500): void {
     this.currentLabelPrefix = label;
     const osd = this.container.querySelector('#player-osd');
+    const closeBtn = this.container.querySelector('#player-close-btn');
     const titleEl = this.container.querySelector('.player-osd-title');
     if (titleEl) titleEl.textContent = this.currentTitle;
     this.refreshOsdProgress();
     this.refreshOsdHints();
     if (osd) osd.classList.add('visible');
+    if (closeBtn) closeBtn.classList.add('visible');
 
     if (this.osdTimer !== null) {
       window.clearTimeout(this.osdTimer);
@@ -1209,6 +1500,7 @@ export class VideoPlayer {
     if (durationMs > 0) {
       this.osdTimer = window.setTimeout(() => {
         osd?.classList.remove('visible');
+        closeBtn?.classList.remove('visible');
         if (this.osdTickTimer !== null) {
           window.clearInterval(this.osdTickTimer);
           this.osdTickTimer = null;
