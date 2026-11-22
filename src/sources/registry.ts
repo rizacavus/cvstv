@@ -9,7 +9,7 @@ export const DEFAULT_SOURCES: SourceConfig[] = [
   {
     id: 'diziyou',
     name: 'Diziler',
-    baseUrl: 'https://www.diziyou.one',
+    baseUrl: 'https://www.diziyou.love',
     enabled: true,
     description: 'Doğrudan HLS ve Türkçe altyazılı yabancı dizi kaynağı',
   },

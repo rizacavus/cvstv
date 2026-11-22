@@ -332,7 +332,12 @@ export function loadSavedSources(defaults: SourceConfig[]): SourceConfig[] {
       const savedName = match.name?.trim();
       const name =
         savedName && savedName !== LEGACY_DEFAULT_NAMES[def.id] ? savedName : def.name;
-      return { ...def, name, baseUrl: match.baseUrl, enabled: match.enabled };
+      const savedBase = (match.baseUrl || '').trim();
+      const baseUrl =
+        def.id === 'diziyou' && /diziyou\.(one|net)\b/i.test(savedBase)
+          ? def.baseUrl
+          : savedBase || def.baseUrl;
+      return { ...def, name, baseUrl, enabled: match.enabled };
     });
   } catch {
     return defaults;
