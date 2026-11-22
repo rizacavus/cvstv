@@ -1142,7 +1142,7 @@ class CvsTvApp {
         }
         const verified = await this.openPinModal({
           mode: 'verify',
-          subtitle: `${detail.title} (18+)`,
+          subtitle: detail.title,
           canCancel: true,
         });
         if (verified) {
@@ -1514,7 +1514,7 @@ class CvsTvApp {
           </div>
         </div>
         <div class="settings-section">
-          <div class="settings-section-title">18+ Ebeveyn Kontrolü</div>
+          <div class="settings-section-title">İçerik Kilidi</div>
           <div class="settings-list">
             <div class="settings-item settings-row">
               <span class="settings-row-label">4 Haneli Şifre</span>
@@ -1770,8 +1770,8 @@ class CvsTvApp {
         }
         if (step === 'new_1') {
           return {
-            title: options.mode === 'setup' ? '18+ Şifre Belirle' : 'Yeni Şifre',
-            subtitle: '18+ içerikler için 4 haneli numerik şifre belirleyin',
+            title: options.mode === 'setup' ? 'İçerik Kilidi Şifresi' : 'Yeni Şifre',
+            subtitle: 'İçerik kilidi için 4 haneli numerik şifre belirleyin',
           };
         }
         if (step === 'new_2') {
@@ -1781,7 +1781,7 @@ class CvsTvApp {
           };
         }
         return {
-          title: '18+ İçerik Kilidi',
+          title: 'İçerik Kilidi',
           subtitle: options.subtitle || 'İzlemek için 4 haneli şifreyi girin',
         };
       };

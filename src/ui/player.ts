@@ -173,6 +173,7 @@ export class VideoPlayer {
   private touchHoldPrevMuted = false;
   private touchHoldWasPlaying = false;
   private lastTouchGestureAt = 0;
+  private webBrightness = 1;
   private onClose: () => void;
   private onProgressCallback?: (positionSec: number, durationSec: number) => void;
   private onEndedCallback?: () => void;
@@ -186,6 +187,7 @@ export class VideoPlayer {
 
   private renderOsdMarkup(title: string): string {
     return `
+      <div class="player-brightness-dimmer" id="player-brightness-dimmer"></div>
       <div class="player-subtitle" id="player-subtitle"></div>
       <div class="player-gesture-badge" id="player-gesture-badge"></div>
       <button type="button" class="player-close-btn" id="player-close-btn" data-action="close" tabindex="-1">✕ Kapat</button>
@@ -195,7 +197,9 @@ export class VideoPlayer {
           <span class="player-osd-status" id="player-osd-status"></span>
         </div>
         <div class="player-progress-track" id="player-progress-track">
-          <div class="player-progress-fill" id="player-progress-fill"></div>
+          <div class="player-progress-bar">
+            <div class="player-progress-fill" id="player-progress-fill"></div>
+          </div>
         </div>
         <div class="player-touch-controls" id="player-touch-controls">
           <div class="player-ctrl-side player-ctrl-side-left">
@@ -213,6 +217,107 @@ export class VideoPlayer {
         <div class="player-osd-hints" id="player-osd-hints"></div>
       </div>
     `;
+  }
+
+  private getNativeControls(): {
+    getVolume?: () => number;
+    setVolume?: (level: number) => number;
+    getBrightness?: () => number;
+    setBrightness?: (level: number) => number;
+    resetBrightness?: () => void;
+  } | null {
+    try {
+      const w = window as unknown as {
+        AndroidWebFetch?: {
+          getVolume?: () => number;
+          setVolume?: (level: number) => number;
+          getBrightness?: () => number;
+          setBrightness?: (level: number) => number;
+          resetBrightness?: () => void;
+        };
+      };
+      return w.AndroidWebFetch || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private getCurrentVolumeLevel(): number {
+    const native = this.getNativeControls();
+    if (native && typeof native.getVolume === 'function') {
+      try {
+        const val = Number(native.getVolume());
+        if (isFinite(val)) return Math.max(0, Math.min(1, val));
+      } catch {
+        // Fallback
+      }
+    }
+    if (this.videoEl) {
+      return this.videoEl.muted ? 0 : Math.max(0, Math.min(1, this.videoEl.volume));
+    }
+    return 1;
+  }
+
+  private setCurrentVolumeLevel(level: number): number {
+    const clamped = Math.max(0, Math.min(1, level));
+    const native = this.getNativeControls();
+    if (native && typeof native.setVolume === 'function') {
+      try {
+        const actual = Number(native.setVolume(clamped));
+        if (isFinite(actual)) return Math.max(0, Math.min(1, actual));
+      } catch {
+        // Fallback
+      }
+    }
+    if (this.videoEl) {
+      this.videoEl.muted = clamped <= 0.005;
+      this.videoEl.volume = clamped;
+    }
+    return clamped;
+  }
+
+  private getCurrentBrightnessLevel(): number {
+    const native = this.getNativeControls();
+    if (native && typeof native.getBrightness === 'function') {
+      try {
+        const val = Number(native.getBrightness());
+        if (isFinite(val)) return Math.max(0.02, Math.min(1, val));
+      } catch {
+        // Fallback
+      }
+    }
+    return this.webBrightness;
+  }
+
+  private setCurrentBrightnessLevel(level: number): number {
+    const clamped = Math.max(0.02, Math.min(1, level));
+    const native = this.getNativeControls();
+    if (native && typeof native.setBrightness === 'function') {
+      try {
+        const actual = Number(native.setBrightness(clamped));
+        if (isFinite(actual)) return Math.max(0.02, Math.min(1, actual));
+      } catch {
+        // Fallback
+      }
+    }
+    this.webBrightness = clamped;
+    const dimmer = this.container.querySelector<HTMLElement>('#player-brightness-dimmer');
+    if (dimmer) {
+      dimmer.style.opacity = String(Math.max(0, Math.min(0.8, (1 - clamped) * 0.8)));
+    }
+    return clamped;
+  }
+
+  private resetScreenBrightness(): void {
+    const native = this.getNativeControls();
+    if (native && typeof native.resetBrightness === 'function') {
+      try {
+        native.resetBrightness();
+      } catch {
+        // Ignore
+      }
+    }
+    this.webBrightness = 1;
   }
 
   private showGestureBadge(text: string, autoHideMs = 0): void {
@@ -353,23 +458,41 @@ export class VideoPlayer {
       });
 
       // Touch gestures:
-      // - Tap left (<38%): rewind 10s
-      // - Tap center (38%..62%): play/pause
-      // - Tap right (>62%): forward 10s
-      // - Hold right (>62%): 2x fast-forward; slide further right up to 10x
-      // - Hold left (<38%): 2x fast-rewind; slide further left up to 10x
+      // - Tap left (<25%): rewind 10s
+      // - Tap center (25%..75%): play/pause
+      // - Tap right (>75%): forward 10s
+      // - Hold right (>75%) & slide right: 2x..10x fast-forward
+      // - Hold left (<25%) & slide left: 2x..10x fast-rewind
+      // - Vertical drag on right half (>=50%): volume up/down
+      // - Vertical drag on left half (<50%): brightness up/down
       let activeTouchId: number | null = null;
       let startX = 0;
       let startY = 0;
+      let startRatio = 0.5;
       let movedTooFarForTap = false;
       let startedInUi = false;
+      let verticalMode: 'none' | 'volume' | 'brightness' = 'none';
+      let verticalBaseVal = 0.5;
 
       const getZone = (clientX: number, rect: DOMRect): -1 | 0 | 1 => {
         if (rect.width <= 0) return 0;
         const ratio = (clientX - rect.left) / rect.width;
-        if (ratio < 0.38) return -1;
-        if (ratio > 0.62) return 1;
+        if (ratio < 0.25) return -1;
+        if (ratio > 0.75) return 1;
         return 0;
+      };
+
+      const startVerticalGesture = (mode: 'volume' | 'brightness') => {
+        if (this.touchHoldTimer !== null) {
+          window.clearTimeout(this.touchHoldTimer);
+          this.touchHoldTimer = null;
+        }
+        if (this.touchHoldActive) {
+          this.clearTouchHold(true);
+        }
+        verticalMode = mode;
+        verticalBaseVal =
+          mode === 'volume' ? this.getCurrentVolumeLevel() : this.getCurrentBrightnessLevel();
       };
 
       wrapper.addEventListener(
@@ -382,10 +505,12 @@ export class VideoPlayer {
           }
           if (e.touches.length !== 1) {
             this.clearTouchHold(true);
+            verticalMode = 'none';
             activeTouchId = null;
             return;
           }
           startedInUi = false;
+          verticalMode = 'none';
           const touch = e.touches[0];
           activeTouchId = touch.identifier;
           startX = touch.clientX;
@@ -394,11 +519,12 @@ export class VideoPlayer {
           this.clearTouchHold(false);
 
           const rect = wrapper.getBoundingClientRect();
+          startRatio = rect.width > 0 ? (startX - rect.left) / rect.width : 0.5;
           const zone = getZone(startX, rect);
           if (zone !== 0 && this.videoEl) {
             this.touchHoldTimer = window.setTimeout(() => {
               this.touchHoldTimer = null;
-              if (activeTouchId === null || !this.videoEl) return;
+              if (activeTouchId === null || verticalMode !== 'none' || !this.videoEl) return;
               this.touchHoldActive = true;
               this.touchHoldDir = zone;
               this.touchHoldPrevMuted = this.videoEl.muted;
@@ -425,12 +551,44 @@ export class VideoPlayer {
 
           const dx = touch.clientX - startX;
           const dy = touch.clientY - startY;
-          if (Math.abs(dx) > 18 || Math.abs(dy) > 18) {
+          if (Math.abs(dx) > 16 || Math.abs(dy) > 16) {
             movedTooFarForTap = true;
           }
 
+          const rect = wrapper.getBoundingClientRect();
+
+          // Switch into vertical volume/brightness drag if sliding vertically
+          if (verticalMode === 'none') {
+            const isVerticalPending =
+              !this.touchHoldActive && Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx) * 1.2;
+            const isVerticalFromHold =
+              this.touchHoldActive &&
+              Math.abs(dy) > 24 &&
+              Math.abs(dy) > Math.abs(dx) * 1.6 &&
+              Math.abs(dx) < 22;
+            if (isVerticalPending || isVerticalFromHold) {
+              startVerticalGesture(startRatio >= 0.5 ? 'volume' : 'brightness');
+            }
+          }
+
+          if (verticalMode !== 'none') {
+            if (e.cancelable) e.preventDefault();
+            const rangePx = Math.max(160, rect.height * 0.55);
+            const nextVal = Math.max(0, Math.min(1, verticalBaseVal + -dy / rangePx));
+            if (verticalMode === 'volume') {
+              const applied = this.setCurrentVolumeLevel(nextVal);
+              const pct = Math.round(applied * 100);
+              this.showGestureBadge(pct <= 0 ? '🔇 Ses: %0' : `🔊 Ses: %${pct}`, 0);
+            } else {
+              const applied = this.setCurrentBrightnessLevel(nextVal);
+              const pct = Math.round(applied * 100);
+              this.showGestureBadge(`☀️ Parlaklık: %${pct}`, 0);
+            }
+            return;
+          }
+
           if (this.touchHoldActive && this.touchHoldDir !== 0) {
-            const rect = wrapper.getBoundingClientRect();
+            if (e.cancelable) e.preventDefault();
             const slidePx = this.touchHoldDir > 0 ? Math.max(0, dx) : Math.max(0, -dx);
             const availableSpan =
               this.touchHoldDir > 0 ? rect.right - startX : startX - rect.left;
@@ -440,12 +598,9 @@ export class VideoPlayer {
             if (speed !== this.touchHoldSpeed) {
               this.applyTouchHoldSpeed(this.touchHoldDir, speed);
             }
-          } else if (Math.abs(dy) > 28 && this.touchHoldTimer !== null) {
-            window.clearTimeout(this.touchHoldTimer);
-            this.touchHoldTimer = null;
           }
         },
-        { passive: true }
+        { passive: false }
       );
 
       const handleTouchEnd = (e: TouchEvent) => {
@@ -465,6 +620,15 @@ export class VideoPlayer {
 
         activeTouchId = null;
         this.lastTouchGestureAt = Date.now();
+
+        if (verticalMode !== 'none') {
+          verticalMode = 'none';
+          const badge = this.container.querySelector<HTMLElement>('#player-gesture-badge');
+          if (badge && badge.textContent) {
+            this.showGestureBadge(badge.textContent, 700);
+          }
+          return;
+        }
 
         if (this.touchHoldActive) {
           this.clearTouchHold(true);
@@ -497,24 +661,121 @@ export class VideoPlayer {
         () => {
           activeTouchId = null;
           startedInUi = false;
+          verticalMode = 'none';
           this.clearTouchHold(true);
+          this.hideGestureBadge();
         },
         { passive: true }
       );
     }
 
     if (track) {
-      track.addEventListener('click', (e) => {
-        e.stopPropagation();
+      let draggingTrack = false;
+      let trackTouchId: number | null = null;
+
+      const seekTrackAt = (clientX: number, finalize: boolean) => {
         if (!this.videoEl || !isFinite(this.videoEl.duration) || this.videoEl.duration <= 0) return;
         const rect = track.getBoundingClientRect();
         if (rect.width <= 0) return;
-        const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+        const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
         const targetSec = Math.floor(ratio * this.videoEl.duration);
+        const fillEl = this.container.querySelector<HTMLElement>('#player-progress-fill');
+        if (fillEl) {
+          fillEl.style.width = `${(ratio * 100).toFixed(1)}%`;
+        }
         this.videoEl.currentTime = targetSec;
-        this.showOsd(`${formatTime(targetSec)}`, 3000);
-        this.persistProgress();
+        const holdMs = finalize ? (this.videoEl.paused ? 0 : 3000) : 0;
+        this.showOsd(`${formatTime(targetSec)}`, holdMs);
+        if (finalize) {
+          this.persistProgress();
+        }
+      };
+
+      track.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (Date.now() - this.lastTouchGestureAt < 400) return;
+        seekTrackAt(e.clientX, true);
       });
+
+      track.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        draggingTrack = true;
+        track.classList.add('dragging');
+        seekTrackAt(e.clientX, false);
+
+        const onMouseMove = (ev: MouseEvent) => {
+          if (!draggingTrack) return;
+          seekTrackAt(ev.clientX, false);
+        };
+        const onMouseUp = (ev: MouseEvent) => {
+          window.removeEventListener('mousemove', onMouseMove);
+          window.removeEventListener('mouseup', onMouseUp);
+          if (!draggingTrack) return;
+          draggingTrack = false;
+          track.classList.remove('dragging');
+          seekTrackAt(ev.clientX, true);
+        };
+        window.addEventListener('mousemove', onMouseMove);
+        window.addEventListener('mouseup', onMouseUp);
+      });
+
+      track.addEventListener(
+        'touchstart',
+        (e) => {
+          e.stopPropagation();
+          if (e.touches.length !== 1) return;
+          const t = e.touches[0];
+          trackTouchId = t.identifier;
+          draggingTrack = true;
+          track.classList.add('dragging');
+          seekTrackAt(t.clientX, false);
+        },
+        { passive: true }
+      );
+
+      track.addEventListener(
+        'touchmove',
+        (e) => {
+          e.stopPropagation();
+          if (!draggingTrack || trackTouchId === null) return;
+          if (e.cancelable) e.preventDefault();
+          for (let i = 0; i < e.touches.length; i++) {
+            if (e.touches[i].identifier === trackTouchId) {
+              seekTrackAt(e.touches[i].clientX, false);
+              break;
+            }
+          }
+        },
+        { passive: false }
+      );
+
+      const endTrackTouch = (e: TouchEvent) => {
+        e.stopPropagation();
+        if (!draggingTrack || trackTouchId === null) return;
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          if (e.changedTouches[i].identifier === trackTouchId) {
+            draggingTrack = false;
+            trackTouchId = null;
+            track.classList.remove('dragging');
+            this.lastTouchGestureAt = Date.now();
+            seekTrackAt(e.changedTouches[i].clientX, true);
+            break;
+          }
+        }
+      };
+
+      track.addEventListener('touchend', endTrackTouch, { passive: true });
+      track.addEventListener(
+        'touchcancel',
+        (e) => {
+          e.stopPropagation();
+          draggingTrack = false;
+          trackTouchId = null;
+          track.classList.remove('dragging');
+        },
+        { passive: true }
+      );
     }
 
     if (controls) {
@@ -1032,6 +1293,7 @@ export class VideoPlayer {
   public close(): void {
     this.playSessionId += 1;
     this.destroyMedia();
+    this.resetScreenBrightness();
     this.container.classList.add('hidden');
     this.container.innerHTML = '';
     window.removeEventListener('keydown', this.handleKeyDown);

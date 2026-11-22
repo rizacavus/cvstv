@@ -651,6 +651,89 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public float getVolume() {
+            try {
+                android.media.AudioManager am =
+                    (android.media.AudioManager) getSystemService(android.content.Context.AUDIO_SERVICE);
+                if (am == null) return 1.0f;
+                int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+                if (max <= 0) return 1.0f;
+                int cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+                return Math.max(0f, Math.min(1f, cur / (float) max));
+            } catch (Exception ignored) {
+                return 1.0f;
+            }
+        }
+
+        @JavascriptInterface
+        public float setVolume(final float level) {
+            final float clamped = Math.max(0f, Math.min(1f, level));
+            try {
+                android.media.AudioManager am =
+                    (android.media.AudioManager) getSystemService(android.content.Context.AUDIO_SERVICE);
+                if (am != null) {
+                    int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+                    if (max > 0) {
+                        int target = Math.round(clamped * max);
+                        am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, 0);
+                        return target / (float) max;
+                    }
+                }
+            } catch (Exception ignored) {
+                // Ignore
+            }
+            return clamped;
+        }
+
+        @JavascriptInterface
+        public float getBrightness() {
+            try {
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                if (lp != null && lp.screenBrightness >= 0f) {
+                    return Math.max(0.02f, Math.min(1f, lp.screenBrightness));
+                }
+                int sys = android.provider.Settings.System.getInt(
+                    getContentResolver(),
+                    android.provider.Settings.System.SCREEN_BRIGHTNESS,
+                    128
+                );
+                return Math.max(0.05f, Math.min(1f, sys / 255f));
+            } catch (Exception ignored) {
+                return 0.5f;
+            }
+        }
+
+        @JavascriptInterface
+        public float setBrightness(final float level) {
+            final float clamped = Math.max(0.02f, Math.min(1f, level));
+            mainHandler.post(() -> {
+                try {
+                    Window window = getWindow();
+                    WindowManager.LayoutParams lp = window.getAttributes();
+                    lp.screenBrightness = clamped;
+                    window.setAttributes(lp);
+                } catch (Exception ignored) {
+                    // Ignore
+                }
+            });
+            return clamped;
+        }
+
+        @JavascriptInterface
+        public void resetBrightness() {
+            mainHandler.post(() -> {
+                try {
+                    Window window = getWindow();
+                    WindowManager.LayoutParams lp = window.getAttributes();
+                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+                    window.setAttributes(lp);
+                } catch (Exception ignored) {
+                    // Ignore
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void fetch(
             final String reqId,
             final String url,
