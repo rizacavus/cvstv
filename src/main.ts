@@ -78,9 +78,20 @@ class CvsTvApp {
         <div class="source-tabs" id="source-tabs"></div>
         <div class="topbar-actions">
           <form id="search-form" class="search-box" tabindex="0" data-focusable="true">
-            <input type="search" id="search-input" class="search-input" placeholder="Film veya dizi ara (OK)..." />
+            <input type="search" id="search-input" class="search-input" placeholder="Arama" />
           </form>
-          <button id="clear-search-btn" class="btn-secondary hidden" data-focusable="true">Temizle</button>
+          <button
+            id="clear-search-btn"
+            class="btn-secondary btn-icon hidden"
+            aria-label="Aramayı temizle"
+            title="Aramayı temizle"
+            data-focusable="true"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
           <button id="favorites-btn" class="btn-secondary btn-icon topbar-fav-btn" aria-label="Favoriler" title="Favoriler" data-focusable="true">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>

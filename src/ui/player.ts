@@ -156,6 +156,7 @@ export class VideoPlayer {
   private currentMediaId = '';
   private currentLabelPrefix = '';
   private avPlayCurrentMs = 0;
+  private liveDvrBehindSec = 0;
   private resumePositionSec = 0;
   private resumeApplied = false;
   private seekHoldStart = 0;
@@ -1002,6 +1003,7 @@ export class VideoPlayer {
     this.activeAlternativeIndex = 0;
     this.subtitles = [];
     this.activeCues = [];
+    this.liveDvrBehindSec = 0;
     this.container.classList.remove('hidden');
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
@@ -1076,6 +1078,7 @@ export class VideoPlayer {
           : 0;
     this.resumeApplied = false;
     this.avPlayCurrentMs = 0;
+    this.liveDvrBehindSec = 0;
     this.container.classList.remove('hidden');
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
@@ -1607,15 +1610,51 @@ export class VideoPlayer {
     return { current: 0, duration: 0 };
   }
 
+  private getLiveDvrProgress(): { behindSec: number; pct: number } {
+    if (this.usingAvPlay) {
+      if (this.liveDvrBehindSec >= 5) {
+        const refWindow = Math.max(600, this.liveDvrBehindSec * 1.4);
+        const pct = Math.min(96, Math.max(4, ((refWindow - this.liveDvrBehindSec) / refWindow) * 100));
+        return { behindSec: this.liveDvrBehindSec, pct };
+      }
+      return { behindSec: 0, pct: 100 };
+    }
+    if (this.videoEl) {
+      try {
+        const seekable = this.videoEl.seekable;
+        if (seekable && seekable.length > 0) {
+          const rangeStart = seekable.start(0);
+          const rangeEnd = seekable.end(seekable.length - 1);
+          const span = rangeEnd - rangeStart;
+          if (isFinite(rangeStart) && isFinite(rangeEnd) && span >= 12) {
+            const behindSec = Math.max(0, rangeEnd - this.videoEl.currentTime);
+            if (behindSec >= 6) {
+              const pct = Math.min(98, Math.max(2, ((this.videoEl.currentTime - rangeStart) / span) * 100));
+              return { behindSec, pct };
+            }
+          }
+        }
+      } catch {
+        // Ignore seekable read errors
+      }
+    }
+    return { behindSec: 0, pct: 100 };
+  }
+
   private refreshOsdProgress(): void {
     const statusEl = this.container.querySelector('#player-osd-status');
     const fillEl = this.container.querySelector<HTMLElement>('#player-progress-fill');
     if (this.currentOptions.isLive) {
+      const { behindSec, pct } = this.getLiveDvrProgress();
+      const prefix = this.currentLabelPrefix ? `${this.currentLabelPrefix} • ` : '';
       if (statusEl) {
-        statusEl.textContent = `${this.currentLabelPrefix ? `${this.currentLabelPrefix} • ` : ''}● CANLI YAYIN`;
+        statusEl.textContent =
+          behindSec >= 5
+            ? `${prefix}-${formatTime(behindSec)} (Canlıdan geri)`
+            : `${prefix}● CANLI YAYIN`;
       }
       if (fillEl) {
-        fillEl.style.width = '100%';
+        fillEl.style.width = `${pct.toFixed(1)}%`;
       }
       return;
     }
@@ -2106,11 +2145,18 @@ export class VideoPlayer {
       if (!avplay) return;
       try {
         if (direction > 0) {
-          avplay.jumpForward(step.seconds * 1000);
+          if (this.liveDvrBehindSec <= 0) {
+            this.showOsd('Canlı yayındasınız', 2000);
+            return;
+          }
+          const jumpSec = Math.min(step.seconds, this.liveDvrBehindSec);
+          avplay.jumpForward(jumpSec * 1000);
+          this.liveDvrBehindSec = Math.max(0, this.liveDvrBehindSec - jumpSec);
         } else {
           avplay.jumpBackward(step.seconds * 1000);
+          this.liveDvrBehindSec += step.seconds;
         }
-        this.showOsd(step.label, 2500);
+        this.showOsd(step.label, 3000);
       } catch {
         this.showOsd('Bu yayın geri sarmayı desteklemiyor', 2500);
       }
@@ -2132,7 +2178,7 @@ export class VideoPlayer {
       }
       const target = Math.min(rangeEnd - 1, Math.max(rangeStart, this.videoEl.currentTime + direction * step.seconds));
       this.videoEl.currentTime = target;
-      this.showOsd(step.label, 2500);
+      this.showOsd(step.label, 3000);
     } catch {
       this.showOsd('Bu yayın geri sarmayı desteklemiyor', 2500);
     }

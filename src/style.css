@@ -93,10 +93,10 @@ body.avplay-active .modal-overlay {
 .search-box:focus,
 .search-box.editing {
   background-color: #ffffff;
-  border-color: #ffffff;
-  box-shadow: 0 0 0 4px #e50914, 0 10px 26px rgba(229, 9, 20, 0.65);
-  -webkit-transform: scale(1.06);
-  transform: scale(1.06);
+  border-color: #e50914;
+  box-shadow: 0 0 0 1.5px #e50914, 0 4px 12px rgba(229, 9, 20, 0.35);
+  -webkit-transform: scale(1.02);
+  transform: scale(1.02);
 }
 
 .search-box:focus .search-input,
@@ -2537,18 +2537,18 @@ html.platform-touch .settings-pin-status {
 
 @media (max-width: 767px), (max-height: 520px) {
   html.platform-responsive .player-live-channels {
-    top: max(48px, var(--safe-top));
+    top: calc(max(16px, var(--safe-top)) + 48px);
     left: max(8px, var(--safe-left));
-    bottom: 126px;
-    max-height: none;
+    bottom: auto;
+    max-height: calc(100vh - max(16px, var(--safe-top)) - 224px);
     width: 215px;
     padding: 8px 10px;
   }
 
   html.platform-responsive .player-live-channels-list {
     overflow-y: auto;
-    -webkit-flex: 1 1 auto;
-    flex: 1 1 auto;
+    -webkit-flex: 0 1 auto;
+    flex: 0 1 auto;
   }
 
   html.platform-responsive .player-live-channels-header {
@@ -2584,15 +2584,25 @@ html.platform-touch .settings-pin-status {
   }
 
   html.platform-responsive .player-live-sources {
-    top: max(48px, var(--safe-top));
+    top: calc(max(16px, var(--safe-top)) + 48px);
     right: max(8px, var(--safe-right));
     bottom: auto;
-    max-height: calc(100vh - 178px);
-    overflow-y: auto;
+    max-height: calc(100vh - max(16px, var(--safe-top)) - 224px);
+    display: -webkit-flex;
+    display: flex;
+    -webkit-flex-direction: column;
+    flex-direction: column;
+    overflow: hidden;
     min-width: 0;
     width: 185px;
     max-width: 44%;
     padding: 8px 10px;
+  }
+
+  html.platform-responsive .player-live-sources-list {
+    overflow-y: auto;
+    -webkit-flex: 0 1 auto;
+    flex: 0 1 auto;
   }
 
   html.platform-responsive .player-live-sources-hint {
@@ -2600,35 +2610,39 @@ html.platform-touch .settings-pin-status {
   }
 }
 
-/* Portrait phone: split left & right overlays proportionally so they never overlap */
+/* Portrait phone: split left & right overlays proportionally below close button, above OSD */
 @media (max-width: 600px) and (orientation: portrait) {
   html.platform-responsive .player-live-channels {
-    top: max(50px, var(--safe-top));
+    top: calc(max(16px, var(--safe-top)) + 48px);
     left: max(8px, var(--safe-left));
-    bottom: 136px;
+    bottom: auto;
+    max-height: calc(100vh - max(16px, var(--safe-top)) - 228px);
     width: calc(53% - 12px);
   }
 
   html.platform-responsive .player-live-sources {
-    top: max(50px, var(--safe-top));
+    top: calc(max(16px, var(--safe-top)) + 48px);
     right: max(8px, var(--safe-right));
+    bottom: auto;
+    max-height: calc(100vh - max(16px, var(--safe-top)) - 228px);
     width: calc(44% - 12px);
     max-width: calc(44% - 12px);
-    max-height: calc(100vh - 190px);
   }
 }
 
-/* Landscape phone: keep both overlays well above bottom player bar */
+/* Landscape phone: shrink-wrap both overlays strictly above bottom player bar */
 @media (max-height: 520px) {
   html.platform-responsive .player-live-channels {
-    top: max(8px, var(--safe-top));
-    bottom: 112px;
+    top: max(10px, var(--safe-top));
+    bottom: auto;
+    max-height: calc(100vh - max(10px, var(--safe-top)) - 156px);
     width: 220px;
   }
 
   html.platform-responsive .player-live-sources {
-    top: max(44px, var(--safe-top));
-    max-height: calc(100vh - 160px);
-    width: 190px;
+    top: calc(max(10px, var(--safe-top)) + 44px);
+    bottom: auto;
+    max-height: calc(100vh - max(10px, var(--safe-top)) - 200px);
+    width: 195px;
   }
 }
