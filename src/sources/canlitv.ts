@@ -26,7 +26,6 @@ const CANLITV_CATEGORIES: CategoryItem[] = [
 
 /**
  * Official Turkish broadcaster live stream pages.
- * Used when tr.canlitv.watch redirects to the broadcaster's own site or leaves an empty nonPlayer link.
  */
 const OFFICIAL_LIVE_PAGES: Record<string, string> = {
   showtv: 'https://www.showtv.com.tr/canli-yayin',
@@ -70,54 +69,81 @@ const OFFICIAL_LIVE_PAGES: Record<string, string> = {
 };
 
 /**
+ * Exact TRT stream host tokens so tabii.com / medya.trt.com.tr multi-channel pages
+ * ONLY return the specific TRT channel requested (never mixing TRT 1 with TRT 2, TRT Spor, etc.).
+ */
+const TRT_HOST_TOKENS: Record<string, string[]> = {
+  trt1: ['tv-trt1.'],
+  trt2: ['tv-trt2.'],
+  trtspor: ['tv-trtspor1.', 'tv-trtspor.'],
+  trtspor2: ['tv-trtspor2.'],
+  trtsporyildiz: ['tv-trtspor2.', 'tv-trtsporyildiz.'],
+  trthaber: ['tv-trthaber.'],
+  trtcocuk: ['tv-trtcocuk.'],
+  trtbelgesel: ['tv-trtbelgesel.'],
+  trtmuzik: ['tv-trtmuzik.'],
+  trtavaz: ['tv-trtavaz.'],
+  trtkurdi: ['tv-trtkurdi.'],
+  trtarabi: ['tv-trtarabi.', 'tv-trtarabi'],
+  trtworld: ['tv-trtworld.'],
+  trtturk: ['tv-trtturk.'],
+  trtdiyanet: ['tv-trtdiyanet.'],
+  diyanettv: ['tv-trtdiyanet.'],
+  trtebailkokul: ['tv-e-okul01.'],
+  trtebaortaokul: ['tv-e-okul02.'],
+  trtebalise: ['tv-e-okul03.'],
+};
+
+/**
  * Alias groups to match tr.canlitv.watch channel names with iptv-org public FTA playlists.
  */
 const CHANNEL_ALIASES: Record<string, string[]> = {
   nowtv: ['now', 'nowtv', 'foxtv', 'fox'],
   now: ['nowtv', 'now', 'foxtv'],
   foxtv: ['now', 'nowtv', 'foxtv'],
-  trt1: ['trt1', 'trt1hd'],
-  trtspor: ['trtspor', 'trtsporhd'],
+  trt1: ['trt1'],
+  trt2: ['trt2'],
+  trtspor: ['trtspor'],
   trtsporyildiz: ['trtsporyildiz', 'trtspor2'],
   trtspor2: ['trtsporyildiz', 'trtspor2'],
-  trthaber: ['trthaber', 'trthaberhd'],
-  trtcocuk: ['trtcocuk', 'trtcocukhd'],
-  trtbelgesel: ['trtbelgesel', 'trtbelgeselhd'],
-  trtmuzik: ['trtmuzik', 'trtmuzikhd'],
+  trthaber: ['trthaber'],
+  trtcocuk: ['trtcocuk'],
+  trtbelgesel: ['trtbelgesel'],
+  trtmuzik: ['trtmuzik'],
   trtavaz: ['trtavaz'],
   trtkurdi: ['trtkurdi'],
   trtarabi: ['trtarabi'],
   trtworld: ['trtworld'],
-  trt2: ['trt2', 'trt2hd'],
-  showtv: ['showtv', 'showtvhd', 'showturk'],
-  kanald: ['kanald', 'kanaldhd', 'eurod'],
-  startv: ['startv', 'startvhd', 'star', 'eurostar'],
-  atv: ['atv', 'atvhd', 'atvavrupa'],
-  tv8: ['tv8', 'tv8hd', 'tv8int'],
-  tv85: ['tv85', 'tv8bucuk', 'tv85hd'],
+  trtturk: ['trtturk'],
+  showtv: ['showtv'],
+  kanald: ['kanald'],
+  startv: ['startv', 'star'],
+  atv: ['atv'],
+  tv8: ['tv8'],
+  tv85: ['tv85', 'tv8bucuk'],
   a2: ['a2', 'a2tv'],
   a2tv: ['a2', 'a2tv'],
-  ahaber: ['ahaber', 'ahaberhd'],
-  aspor: ['aspor', 'asporhd'],
-  apara: ['apara', 'aparahd'],
+  ahaber: ['ahaber'],
+  aspor: ['aspor'],
+  apara: ['apara'],
   anews: ['anews'],
-  cnnturk: ['cnnturk', 'cnnturkhd'],
+  cnnturk: ['cnnturk'],
   haberturk: ['haberturk', 'haberturktv'],
-  ntv: ['ntv', 'ntvhd'],
-  halktv: ['halktv', 'halktvhd'],
+  ntv: ['ntv'],
+  halktv: ['halktv'],
   sozcutv: ['szctv', 'sozcutv', 'szc'],
   szctv: ['szctv', 'sozcutv', 'szc'],
-  beyaztv: ['beyaztv', 'beyaztvhd'],
-  kanal7: ['kanal7', 'kanal7hd', 'kanal7avrupa'],
+  beyaztv: ['beyaztv'],
+  kanal7: ['kanal7'],
   '24tv': ['24tv', 'kanal24', 'tv24'],
   '360': ['360', '360tv', 'tv360'],
   '360tv': ['360', '360tv', 'tv360'],
   tv360: ['360', '360tv', 'tv360'],
-  ulketv: ['ulketv', 'ulketvhd'],
-  tgrthaber: ['tgrthaber', 'tgrthaberhd'],
-  haberglobal: ['haberglobal', 'haberglobalhd'],
-  tv100: ['tv100', 'tv100hd'],
-  tvnet: ['tvnet', 'tvnethd'],
+  ulketv: ['ulketv'],
+  tgrthaber: ['tgrthaber'],
+  haberglobal: ['haberglobal'],
+  tv100: ['tv100'],
+  tvnet: ['tvnet'],
   tele1: ['tele1'],
   krttv: ['krttv', 'krt'],
   krt: ['krttv', 'krt'],
@@ -237,6 +263,24 @@ async function loadIptvCountry(code: string): Promise<IptvChannelEntry[]> {
   return req;
 }
 
+function getCountryCodesForCategory(categoryPath: string): string[] {
+  const lower = (categoryPath || '').toLowerCase();
+  if (lower.indexOf('azerbaycan') !== -1) return ['az', 'tr'];
+  if (lower.indexOf('kktc') !== -1) return ['cy', 'tr'];
+  if (lower.indexOf('deutsche') !== -1) return ['de'];
+  if (lower.indexOf('yabanci') !== -1) return ['tr', 'de', 'az', 'cy'];
+  return ['tr'];
+}
+
+async function loadIptvPool(codes: string[]): Promise<IptvChannelEntry[]> {
+  const lists = await Promise.all(codes.map((c) => loadIptvCountry(c)));
+  const merged: IptvChannelEntry[] = [];
+  for (let i = 0; i < lists.length; i++) {
+    merged.push(...lists[i]);
+  }
+  return merged;
+}
+
 function findIptvMatches(
   entries: IptvChannelEntry[],
   title: string,
@@ -247,10 +291,14 @@ function findIptvMatches(
   const candidateKeys = new Set<string>();
   if (normTitle) candidateKeys.add(normTitle);
   if (normSlug) candidateKeys.add(normSlug);
-  if (normTitle.endsWith('tv') && normTitle.length > 3) {
-    candidateKeys.add(normTitle.slice(0, -2));
-  } else if (normTitle && !normTitle.endsWith('tv')) {
-    candidateKeys.add(`${normTitle}tv`);
+
+  // Only add/remove trailing "tv" for non-TRT channels (prevents trt1 / trt2 confusion)
+  if (!normTitle.startsWith('trt')) {
+    if (normTitle.endsWith('tv') && normTitle.length > 3) {
+      candidateKeys.add(normTitle.slice(0, -2));
+    } else if (normTitle && !normTitle.endsWith('tv')) {
+      candidateKeys.add(`${normTitle}tv`);
+    }
   }
 
   for (const key of Array.from(candidateKeys)) {
@@ -261,30 +309,38 @@ function findIptvMatches(
   }
 
   const exact: IptvChannelEntry[] = [];
-  const partial: IptvChannelEntry[] = [];
+  const seenUrls = new Set<string>();
 
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    if (candidateKeys.has(e.norm)) {
-      exact.push(e);
-      continue;
-    }
-    const noTv = e.norm.endsWith('tv') && e.norm.length > 3 ? e.norm.slice(0, -2) : e.norm;
-    if (candidateKeys.has(noTv)) {
-      exact.push(e);
-      continue;
-    }
-    if (normTitle.length >= 4 && (e.norm.indexOf(normTitle) !== -1 || normTitle.indexOf(e.norm) !== -1)) {
-      if (Math.abs(e.norm.length - normTitle.length) <= 4) {
-        partial.push(e);
+    const noTv = !e.norm.startsWith('trt') && e.norm.endsWith('tv') && e.norm.length > 3 ? e.norm.slice(0, -2) : e.norm;
+    if (candidateKeys.has(e.norm) || candidateKeys.has(noTv)) {
+      const urlKey = e.url.split('?')[0].toLowerCase();
+      if (!seenUrls.has(urlKey)) {
+        seenUrls.add(urlKey);
+        exact.push(e);
       }
     }
   }
 
-  return exact.length > 0 ? exact : partial.slice(0, 3);
+  return exact;
 }
 
-function extractM3u8UrlsFromHtml(html: string): string[] {
+function hasPlayableSource(item: MediaItem, iptvEntries: IptvChannelEntry[]): boolean {
+  const slug = item.url.replace(/\/+$/, '').split('/').pop() || '';
+  const normTitle = normalizeKey(item.title);
+  const normSlug = normalizeKey(slug);
+
+  if (OFFICIAL_LIVE_PAGES[normTitle] || OFFICIAL_LIVE_PAGES[normSlug]) {
+    return true;
+  }
+  if (TRT_HOST_TOKENS[normTitle] || TRT_HOST_TOKENS[normSlug]) {
+    return true;
+  }
+  return findIptvMatches(iptvEntries, item.title, slug).length > 0;
+}
+
+function extractM3u8UrlsFromHtml(html: string, normChannelKey = ''): string[] {
   const unescaped = html
     .replace(/\\u0026/gi, '&')
     .replace(/\\u002f/gi, '/')
@@ -294,12 +350,23 @@ function extractM3u8UrlsFromHtml(html: string): string[] {
   const matches = unescaped.match(/https?:\/\/[^"'\\\s<>]+?\.m3u8(?:\?[^"'\\\s<>]*)?/gi) || [];
   const out: string[] = [];
   const seen = new Set<string>();
+  const trtTokens = TRT_HOST_TOKENS[normChannelKey] || null;
 
   for (let i = 0; i < matches.length; i++) {
     const clean = matches[i].replace(/[,;)\]}]+$/, '').trim();
     if (!clean || clean.length < 15) continue;
     if (/\/(ads?|preroll|bumper|promo|test|sample)\b/i.test(clean)) continue;
-    const key = clean.split('?')[0].toLowerCase();
+
+    const lowerClean = clean.toLowerCase();
+    // Critical: tabii.com & medya.trt.com.tr pages embed EVERY TRT channel's m3u8 URL.
+    // Strictly filter medya.trt.com.tr URLs so TRT 1 only gets tv-trt1, TRT 2 only gets tv-trt2, etc.
+    if (lowerClean.indexOf('medya.trt.com.tr') !== -1) {
+      if (!trtTokens || !trtTokens.some((tok) => lowerClean.indexOf(tok) !== -1)) {
+        continue;
+      }
+    }
+
+    const key = lowerClean.split('?')[0];
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(clean);
@@ -387,12 +454,16 @@ export const canlitvAdapter: SourceAdapter = {
 
   async fetchHome(baseUrl: string, page = 1): Promise<MediaItem[]> {
     if (page > 1) return [];
-    const html = await fetchTextViaCloudProxy(baseUrl);
-    const list = parseChannelsFromHtml(html, baseUrl);
-    if (list.length > 0) {
-      cachedHomeChannels = list;
+    const [html, iptvEntries] = await Promise.all([
+      fetchTextViaCloudProxy(baseUrl),
+      loadIptvPool(['tr']),
+    ]);
+    const allChannels = parseChannelsFromHtml(html, baseUrl);
+    const playable = allChannels.filter((item) => hasPlayableSource(item, iptvEntries));
+    if (playable.length > 0) {
+      cachedHomeChannels = playable;
     }
-    return list;
+    return playable;
   },
 
   async fetchCategory(baseUrl: string, categoryPath: string, page = 1): Promise<MediaItem[]> {
@@ -401,8 +472,13 @@ export const canlitvAdapter: SourceAdapter = {
       return this.fetchHome(baseUrl, 1);
     }
     const targetUrl = resolveUrl(baseUrl, categoryPath);
-    const html = await fetchTextViaCloudProxy(targetUrl, baseUrl);
-    return parseChannelsFromHtml(html, baseUrl);
+    const codes = getCountryCodesForCategory(categoryPath);
+    const [html, iptvEntries] = await Promise.all([
+      fetchTextViaCloudProxy(targetUrl, baseUrl),
+      loadIptvPool(codes),
+    ]);
+    const allChannels = parseChannelsFromHtml(html, baseUrl);
+    return allChannels.filter((item) => hasPlayableSource(item, iptvEntries));
   },
 
   async search(baseUrl: string, query: string): Promise<MediaItem[]> {
@@ -413,9 +489,13 @@ export const canlitvAdapter: SourceAdapter = {
     const results: MediaItem[] = [];
     const seen = new Set<string>();
 
+    const iptvEntries = await loadIptvPool(['tr', 'az', 'cy', 'de']);
+
     try {
       const html = await fetchTextViaCloudProxy(searchUrl, baseUrl);
-      const parsed = parseChannelsFromHtml(html, baseUrl);
+      const parsed = parseChannelsFromHtml(html, baseUrl).filter((item) =>
+        hasPlayableSource(item, iptvEntries)
+      );
       for (let i = 0; i < parsed.length; i++) {
         if (!seen.has(parsed[i].url)) {
           seen.add(parsed[i].url);
@@ -426,7 +506,6 @@ export const canlitvAdapter: SourceAdapter = {
       // Fall through to local cached filter
     }
 
-    // Also include matches from cached channel list for fast/reliable Turkish character search
     const normQ = normalizeKey(cleanQuery);
     if (normQ && cachedHomeChannels.length > 0) {
       for (let i = 0; i < cachedHomeChannels.length; i++) {
@@ -445,6 +524,11 @@ export const canlitvAdapter: SourceAdapter = {
     const slug = item.url.replace(/\/+$/, '').split('/').pop() || '';
     const normTitle = normalizeKey(item.title);
     const normSlug = normalizeKey(slug);
+    const channelKey = TRT_HOST_TOKENS[normTitle]
+      ? normTitle
+      : TRT_HOST_TOKENS[normSlug]
+        ? normSlug
+        : normTitle || normSlug;
 
     const streams: VideoStream[] = [];
     const seenStreamUrls = new Set<string>();
@@ -472,7 +556,6 @@ export const canlitvAdapter: SourceAdapter = {
         description = metaDesc.replace(/\s+/g, ' ').trim();
       }
 
-      // Check for official broadcaster redirect links (.nonPlayer, .of-btn)
       const redirectLinks = Array.from(
         doc.querySelectorAll<HTMLAnchorElement>('a.nonPlayer[href], a.of-btn[href], .x-layer-9 a[href]')
       );
@@ -486,17 +569,15 @@ export const canlitvAdapter: SourceAdapter = {
         }
       }
 
-      // Check direct m3u8 on the canlitv page
-      const directM3u8s = extractM3u8UrlsFromHtml(pageHtml);
+      const directM3u8s = extractM3u8UrlsFromHtml(pageHtml, channelKey);
       directM3u8s.forEach((m3u8, idx) => {
         addStream({
-          label: idx === 0 ? 'Canlı Yayın (Kaynak 1)' : `Canlı Yayın (Kaynak ${idx + 1})`,
+          label: idx === 0 ? 'Canlı Yayın 1' : `Canlı Yayın ${idx + 1}`,
           url: m3u8,
           type: 'hls',
         });
       });
 
-      // Check embed iframe if present
       const iframes = Array.from(doc.querySelectorAll<HTMLIFrameElement>('iframe[src], iframe[data-src]'));
       for (let i = 0; i < iframes.length; i++) {
         const src = resolveUrl(
@@ -509,19 +590,18 @@ export const canlitvAdapter: SourceAdapter = {
         }
       }
     } catch {
-      // Continue with official site & iptv-org resolvers even if tr.canlitv.watch detail fails
+      // Continue with official site & iptv-org resolvers
     }
 
-    // Run official broadcaster page extractor, embedded iframe extractor, and iptv-org playlist lookup in parallel
     const officialPromise = (async (): Promise<string[]> => {
       if (!officialSiteUrl) return [];
       try {
         const html = await fetchText(officialSiteUrl);
-        return extractM3u8UrlsFromHtml(html);
+        return extractM3u8UrlsFromHtml(html, channelKey);
       } catch {
         try {
           const html = await fetchTextViaCloudProxy(officialSiteUrl);
-          return extractM3u8UrlsFromHtml(html);
+          return extractM3u8UrlsFromHtml(html, channelKey);
         } catch {
           return [];
         }
@@ -532,7 +612,7 @@ export const canlitvAdapter: SourceAdapter = {
       if (!embeddedIframeUrl) return [];
       try {
         const html = await fetchTextViaCloudProxy(embeddedIframeUrl, item.url);
-        return extractM3u8UrlsFromHtml(html);
+        return extractM3u8UrlsFromHtml(html, channelKey);
       } catch {
         return [];
       }
@@ -542,16 +622,8 @@ export const canlitvAdapter: SourceAdapter = {
       const trEntries = await loadIptvCountry('tr');
       let matches = findIptvMatches(trEntries, item.title, slug);
       if (matches.length === 0) {
-        const [azEntries, cyEntries, deEntries] = await Promise.all([
-          loadIptvCountry('az'),
-          loadIptvCountry('cy'),
-          loadIptvCountry('de'),
-        ]);
-        matches = [
-          ...findIptvMatches(azEntries, item.title, slug),
-          ...findIptvMatches(cyEntries, item.title, slug),
-          ...findIptvMatches(deEntries, item.title, slug),
-        ];
+        const otherEntries = await loadIptvPool(['az', 'cy', 'de']);
+        matches = findIptvMatches(otherEntries, item.title, slug);
       }
       return matches;
     })();
@@ -562,7 +634,6 @@ export const canlitvAdapter: SourceAdapter = {
       iptvPromise,
     ]);
 
-    // Priority 1: Official broadcaster fresh HLS streams
     officialM3u8s.forEach((m3u8, idx) => {
       addStream({
         label: idx === 0 ? 'Resmi Yayın (HD)' : `Resmi Yayın ${idx + 1}`,
@@ -571,7 +642,6 @@ export const canlitvAdapter: SourceAdapter = {
       });
     });
 
-    // Priority 2: Embedded iframe extracted HLS streams
     iframeM3u8s.forEach((m3u8, idx) => {
       addStream({
         label: `Canlı Yayın (Player ${idx + 1})`,
@@ -580,9 +650,8 @@ export const canlitvAdapter: SourceAdapter = {
       });
     });
 
-    // Priority 3: Public FTA HLS streams from iptv-org
     iptvMatches.forEach((entry, idx) => {
-      const qTag = entry.quality ? ` ${entry.quality}` : '';
+      const qTag = entry.quality ? ` (${entry.quality})` : '';
       addStream({
         label:
           streams.length === 0 && idx === 0
@@ -593,7 +662,6 @@ export const canlitvAdapter: SourceAdapter = {
       });
     });
 
-    // Priority 4: Last-resort iframe fallback if no direct HLS stream could be resolved
     if (streams.length === 0 && embeddedIframeUrl) {
       addStream({
         label: 'Web Oynatıcı (Canlı)',

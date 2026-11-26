@@ -15,8 +15,15 @@ export const DEFAULT_SOURCES: SourceConfig[] = [
     description: 'Ulusal, haber, spor, çocuk ve belgesel canlı TV kanalları',
   },
   {
+    id: 'fullhdfilmizlesene',
+    name: 'Filmler',
+    baseUrl: 'https://www.fullhdfilmizlesene.now',
+    enabled: true,
+    description: 'Ana film kaynağı (adresi ayarlardan güncellenebilir)',
+  },
+  {
     id: 'diziyou',
-    name: 'Diziler',
+    name: 'Dizi',
     baseUrl: 'https://www.diziyou.love',
     enabled: true,
     description: 'Doğrudan HLS ve Türkçe altyazılı yabancı dizi kaynağı',
@@ -27,13 +34,6 @@ export const DEFAULT_SOURCES: SourceConfig[] = [
     baseUrl: 'https://dizi86.life',
     enabled: true,
     description: 'Hem dizi hem film kaynağı (domain numarası +1 ile hızlı güncellenir)',
-  },
-  {
-    id: 'fullhdfilmizlesene',
-    name: 'Filmler',
-    baseUrl: 'https://www.fullhdfilmizlesene.now',
-    enabled: true,
-    description: 'Ana film kaynağı (adresi ayarlardan güncellenebilir)',
   },
   {
     id: 'kultfilmler',

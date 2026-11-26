@@ -31,6 +31,8 @@ export class SpatialNavigator {
         'MediaStop',
         'MediaFastForward',
         'MediaRewind',
+        'ChannelUp',
+        'ChannelDown',
       ]);
     } catch {
       // Ignore on non-Tizen browsers

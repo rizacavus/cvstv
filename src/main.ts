@@ -54,6 +54,7 @@ class CvsTvApp {
   private player!: VideoPlayer;
   private pinCancelHandler: (() => void) | null = null;
   private pinCanCancel = true;
+  private liveZapGeneration = 0;
 
   constructor() {
     this.sources = loadSavedSources(DEFAULT_SOURCES);
@@ -137,7 +138,14 @@ class CvsTvApp {
           this.renderCategoryBar();
           this.renderGrid();
         }
-        this.navigator.focusFirst(document);
+        if (this.lastFocusedCard && document.body.contains(this.lastFocusedCard)) {
+          this.lastFocusedCard.focus();
+          if (typeof this.lastFocusedCard.scrollIntoView === 'function') {
+            this.lastFocusedCard.scrollIntoView({ block: 'nearest' });
+          }
+        } else {
+          this.navigator.focusFirst(document);
+        }
       }
     });
 
@@ -684,9 +692,99 @@ class CvsTvApp {
       card.addEventListener('click', () => {
         this.lastFocusedCard = card;
         const idx = Number(card.dataset.index);
+        if (this.viewMode === 'browse' && this.activeSourceId === 'canlitv') {
+          void this.openLiveChannelDirect(this.items[idx], this.items, idx, 'canlitv');
+          return;
+        }
         this.openDetailModal(this.items[idx]);
       });
     });
+  }
+
+  private async openLiveChannelDirect(
+    item: MediaItem,
+    channelList: MediaItem[],
+    channelIdx: number,
+    sourceId = 'canlitv'
+  ): Promise<void> {
+    if (!item) return;
+    this.liveZapGeneration += 1;
+    const gen = this.liveZapGeneration;
+
+    const source = this.sources.find((s) => s.id === sourceId) || this.getActiveSource();
+    const adapter = getAdapter(source.id);
+    if (!adapter) return;
+
+    const liveChannels = channelList.map((ch) => ({ title: ch.title, poster: ch.poster }));
+    const activeCatObj = adapter.getCategories
+      ? adapter.getCategories().find((c) => c.id === this.activeCategoryId)
+      : undefined;
+    const liveCategoryName =
+      this.viewMode === 'favorites'
+        ? 'Favori Kanallar'
+        : this.viewMode === 'history'
+          ? 'Son İzlenenler'
+          : activeCatObj?.name || 'Canlı TV';
+
+    const selectChannelAt = (targetIdx: number) => {
+      if (targetIdx < 0 || targetIdx >= channelList.length) return;
+      const nextItem = channelList[targetIdx];
+      if (!nextItem) return;
+      const targetCard = document.querySelector<HTMLElement>(
+        `#media-grid .media-card[data-index="${targetIdx}"]`
+      );
+      if (targetCard) {
+        this.lastFocusedCard = targetCard;
+      }
+      void this.openLiveChannelDirect(nextItem, channelList, targetIdx, sourceId);
+    };
+
+    const stepChannel =
+      channelList.length > 1
+        ? (delta: 1 | -1) => {
+            const nextIdx = (channelIdx + delta + channelList.length) % channelList.length;
+            selectChannelAt(nextIdx);
+          }
+        : undefined;
+
+    this.player.showLoading(item.title, 'Canlı yayın bağlanıyor...', {
+      isLive: true,
+      onChannelStep: stepChannel,
+      liveChannels,
+      activeChannelIndex: channelIdx,
+      liveCategoryName,
+      onSelectChannel: selectChannelAt,
+    });
+
+    try {
+      const detail = await adapter.fetchDetail(source.baseUrl, item);
+      if (gen !== this.liveZapGeneration) return;
+      const overlayHidden = document.querySelector('#player-overlay')?.classList.contains('hidden');
+      if (overlayHidden) return;
+
+      if (!detail.streams || detail.streams.length === 0) {
+        this.player.showStatus('Bu kanal için aktif yayın bulunamadı (CH▲/▼ ile diğer kanala geçin)', 4500);
+        return;
+      }
+
+      this.player.play(detail.title, detail.streams[0], {
+        referer: source.baseUrl,
+        mediaId: detail.id,
+        isLive: true,
+        alternatives: detail.streams,
+        activeStreamIndex: 0,
+        onChannelStep: stepChannel,
+        liveChannels,
+        activeChannelIndex: channelIdx,
+        liveCategoryName,
+        onSelectChannel: selectChannelAt,
+      });
+    } catch (err) {
+      if (gen !== this.liveZapGeneration) return;
+      const overlayHidden = document.querySelector('#player-overlay')?.classList.contains('hidden');
+      if (overlayHidden) return;
+      this.player.showStatus(`Kanal açılamadı: ${(err as Error).message}`, 4500);
+    }
   }
 
   private appendCardsToGrid(newItems: MediaItem[], startIdx: number): void {
@@ -779,7 +877,13 @@ class CvsTvApp {
           const idx = Number(card.dataset.historyIndex);
           const entry = entries[idx];
           if (entry) {
-            this.openDetailModal(entry.item, entry);
+            if (entry.sourceId === 'canlitv') {
+              const tvEntries = entries.filter((e) => e.sourceId === 'canlitv').map((e) => e.item);
+              const tvIdx = Math.max(0, tvEntries.findIndex((t) => t.id === entry.item.id));
+              void this.openLiveChannelDirect(entry.item, tvEntries, tvIdx, 'canlitv');
+            } else {
+              this.openDetailModal(entry.item, entry);
+            }
           }
         });
       });
@@ -855,7 +959,13 @@ class CvsTvApp {
           const idx = Number(card.dataset.favIndex);
           const entry = entries[idx];
           if (entry) {
-            this.openDetailModal(entry.item, undefined, entry.sourceId);
+            if (entry.sourceId === 'canlitv') {
+              const tvEntries = entries.filter((e) => e.sourceId === 'canlitv').map((e) => e.item);
+              const tvIdx = Math.max(0, tvEntries.findIndex((t) => t.id === entry.item.id));
+              void this.openLiveChannelDirect(entry.item, tvEntries, tvIdx, 'canlitv');
+            } else {
+              this.openDetailModal(entry.item, undefined, entry.sourceId);
+            }
           }
         });
       });
@@ -1421,13 +1531,15 @@ class CvsTvApp {
               : { streamLabel: picked.label };
           saveTrackPreference(detail.id, initialMoviePref);
           const existingProg = isLiveTv ? null : loadWatchProgress(detail.id);
-          saveWatchHistoryEntry({
-            sourceId: source.id,
-            item: buildHistoryItem(),
-            trackPref: initialMoviePref,
-            positionSec: existingProg ? existingProg.positionSec : 0,
-            durationSec: existingProg ? existingProg.durationSec : 0,
-          });
+          if (!isLiveTv) {
+            saveWatchHistoryEntry({
+              sourceId: source.id,
+              item: buildHistoryItem(),
+              trackPref: initialMoviePref,
+              positionSec: existingProg ? existingProg.positionSec : 0,
+              durationSec: existingProg ? existingProg.durationSec : 0,
+            });
+          }
           this.player.play(detail.title, picked, {
             referer: source.baseUrl,
             mediaId: detail.id,

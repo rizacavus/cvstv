@@ -121,6 +121,11 @@ function formatTime(totalSec: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
 }
 
+export interface LiveChannelSummary {
+  title: string;
+  poster: string;
+}
+
 export interface PlayOptions {
   referer?: string;
   mediaId?: string;
@@ -132,6 +137,11 @@ export interface PlayOptions {
   onProgress?: (positionSec: number, durationSec: number) => void;
   onEnded?: () => void;
   onTrackPreferenceChange?: (pref: TrackPreference) => void;
+  onChannelStep?: (delta: 1 | -1) => void;
+  liveChannels?: LiveChannelSummary[];
+  activeChannelIndex?: number;
+  liveCategoryName?: string;
+  onSelectChannel?: (index: number) => void;
 }
 
 export class VideoPlayer {
@@ -186,12 +196,137 @@ export class VideoPlayer {
     this.handleKeyUp = this.handleKeyUp.bind(this);
   }
 
+  private renderLiveChannelsMarkup(): string {
+    const channels = this.currentOptions.liveChannels;
+    if (!this.currentOptions.isLive || !channels || channels.length === 0) {
+      return '';
+    }
+    const total = channels.length;
+    const activeIdx =
+      typeof this.currentOptions.activeChannelIndex === 'number' &&
+      this.currentOptions.activeChannelIndex >= 0 &&
+      this.currentOptions.activeChannelIndex < total
+        ? this.currentOptions.activeChannelIndex
+        : 0;
+
+    // Fit cleanly on screen with the active channel dead-center
+    const radius = window.innerHeight <= 560 ? 2 : 5;
+    const maxVisible = radius * 2 + 1;
+    const indices: number[] = [];
+    if (total <= maxVisible) {
+      for (let i = 0; i < total; i++) {
+        indices.push(i);
+      }
+    } else {
+      for (let offset = -radius; offset <= radius; offset++) {
+        indices.push((activeIdx + offset + total) % total);
+      }
+    }
+
+    const catTitle = this.currentOptions.liveCategoryName || 'Kanallar';
+    const rowsHtml = indices
+      .map((chIdx) => {
+        const ch = channels[chIdx];
+        const isActive = chIdx === activeIdx;
+        const initials = (ch.title || 'TV')
+          .replace(/[^0-9A-Za-zÇĞİÖŞÜçğıöşü\s]/g, ' ')
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((w) => w[0] || '')
+          .join('')
+          .toUpperCase() || 'TV';
+        const logoHtml = ch.poster
+          ? `<img class="player-live-ch-logo" src="${this.escapeHtml(ch.poster)}" alt="${this.escapeHtml(ch.title)}" onerror="this.style.display='none';if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}" /><span class="player-live-ch-fallback" style="display:none">${this.escapeHtml(initials)}</span>`
+          : `<span class="player-live-ch-fallback" style="display:flex">${this.escapeHtml(initials)}</span>`;
+        return `
+          <button type="button" class="player-live-ch-item${isActive ? ' active' : ''}" data-live-ch-idx="${chIdx}" tabindex="-1">
+            <span class="player-live-ch-num">${chIdx + 1}</span>
+            <span class="player-live-ch-logo-box">${logoHtml}</span>
+            <span class="player-live-ch-name">${this.escapeHtml(ch.title)}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="player-live-channels" id="player-live-channels">
+        <div class="player-live-channels-header">${this.escapeHtml(catTitle)} (${activeIdx + 1}/${total})</div>
+        <div class="player-live-channels-list">${rowsHtml}</div>
+        <div class="player-live-channels-hint">CH▲ / CH▼ Kanal Değiştir</div>
+      </div>
+    `;
+  }
+
+  private renderLiveSourcesMarkup(): string {
+    if (!this.currentOptions.isLive || this.alternatives.length <= 1) {
+      return '';
+    }
+    const itemsHtml = this.alternatives
+      .map((s, idx) => {
+        const active = idx === this.activeAlternativeIndex ? ' active' : '';
+        return `<button type="button" class="player-live-source-item${active}" data-live-src-idx="${idx}" tabindex="-1"><span class="player-live-source-num">${idx + 1}</span><span class="player-live-source-name">${this.escapeHtml(s.label)}</span></button>`;
+      })
+      .join('');
+    return `
+      <div class="player-live-sources" id="player-live-sources">
+        <div class="player-live-sources-header">Yayın Kaynakları (${this.activeAlternativeIndex + 1}/${this.alternatives.length})</div>
+        <div class="player-live-sources-list">${itemsHtml}</div>
+        <div class="player-live-sources-hint">▲ / ▼ ile geçiş yapın</div>
+      </div>
+    `;
+  }
+
   private renderOsdMarkup(title: string): string {
+    const isLive = Boolean(this.currentOptions.isLive);
+    const liveControlsHtml = `
+      <div class="player-touch-controls" id="player-touch-controls">
+        <div class="player-ctrl-side player-ctrl-side-left">
+          ${
+            this.alternatives.length > 1
+              ? '<button type="button" class="player-ctrl-btn" data-action="audio" tabindex="-1">📡 Yayın</button>'
+              : ''
+          }
+        </div>
+        <div class="player-ctrl-center">
+          ${
+            this.currentOptions.onChannelStep
+              ? '<button type="button" class="player-ctrl-btn" data-action="prev-ch" tabindex="-1">◀ Önceki</button>'
+              : ''
+          }
+          <button type="button" class="player-ctrl-btn player-ctrl-primary" data-action="toggle" tabindex="-1"><span class="ctrl-label-full">⏯ Oynat / Duraklat</span><span class="ctrl-label-short">⏯</span></button>
+          ${
+            this.currentOptions.onChannelStep
+              ? '<button type="button" class="player-ctrl-btn" data-action="next-ch" tabindex="-1">Sonraki ▶</button>'
+              : ''
+          }
+        </div>
+        <div class="player-ctrl-side player-ctrl-side-right"></div>
+      </div>
+    `;
+    const vodControlsHtml = `
+      <div class="player-touch-controls" id="player-touch-controls">
+        <div class="player-ctrl-side player-ctrl-side-left">
+          <button type="button" class="player-ctrl-btn" data-action="audio" tabindex="-1">🔊 Ses</button>
+        </div>
+        <div class="player-ctrl-center">
+          <button type="button" class="player-ctrl-btn" data-action="rew" tabindex="-1">⏪ 10sn</button>
+          <button type="button" class="player-ctrl-btn player-ctrl-primary" data-action="toggle" tabindex="-1"><span class="ctrl-label-full">⏯ Oynat / Duraklat</span><span class="ctrl-label-short">⏯</span></button>
+          <button type="button" class="player-ctrl-btn" data-action="fwd" tabindex="-1">10sn ⏩</button>
+        </div>
+        <div class="player-ctrl-side player-ctrl-side-right">
+          <button type="button" class="player-ctrl-btn" data-action="sub" tabindex="-1">💬 Altyazı</button>
+        </div>
+      </div>
+    `;
     return `
       <div class="player-brightness-dimmer" id="player-brightness-dimmer"></div>
       <div class="player-subtitle" id="player-subtitle"></div>
       <div class="player-gesture-badge" id="player-gesture-badge"></div>
       <button type="button" class="player-close-btn" id="player-close-btn" data-action="close" tabindex="-1">✕ Kapat</button>
+      ${this.renderLiveChannelsMarkup()}
+      ${this.renderLiveSourcesMarkup()}
       <div class="player-osd" id="player-osd">
         <div class="player-osd-row">
           <span class="player-osd-title">${this.escapeHtml(title)}</span>
@@ -202,19 +337,7 @@ export class VideoPlayer {
             <div class="player-progress-fill" id="player-progress-fill"></div>
           </div>
         </div>
-        <div class="player-touch-controls" id="player-touch-controls">
-          <div class="player-ctrl-side player-ctrl-side-left">
-            <button type="button" class="player-ctrl-btn" data-action="audio" tabindex="-1">🔊 Ses</button>
-          </div>
-          <div class="player-ctrl-center">
-            <button type="button" class="player-ctrl-btn" data-action="rew" tabindex="-1">⏪ 10sn</button>
-            <button type="button" class="player-ctrl-btn player-ctrl-primary" data-action="toggle" tabindex="-1"><span class="ctrl-label-full">⏯ Oynat / Duraklat</span><span class="ctrl-label-short">⏯</span></button>
-            <button type="button" class="player-ctrl-btn" data-action="fwd" tabindex="-1">10sn ⏩</button>
-          </div>
-          <div class="player-ctrl-side player-ctrl-side-right">
-            <button type="button" class="player-ctrl-btn" data-action="sub" tabindex="-1">💬 Altyazı</button>
-          </div>
-        </div>
+        ${isLive ? liveControlsHtml : vodControlsHtml}
         <div class="player-osd-hints" id="player-osd-hints"></div>
       </div>
     `;
@@ -433,6 +556,8 @@ export class VideoPlayer {
     const wrapper = this.container.querySelector<HTMLElement>('.player-wrapper');
     const osd = this.container.querySelector<HTMLElement>('#player-osd');
     const closeBtn = this.container.querySelector<HTMLButtonElement>('#player-close-btn');
+    const liveChannelsEl = this.container.querySelector<HTMLElement>('#player-live-channels');
+    const liveSourcesEl = this.container.querySelector<HTMLElement>('#player-live-sources');
     const track = this.container.querySelector<HTMLElement>('#player-progress-track');
     const controls = this.container.querySelector<HTMLElement>('#player-touch-controls');
 
@@ -443,15 +568,41 @@ export class VideoPlayer {
       });
     }
 
+    if (liveChannelsEl) {
+      liveChannelsEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const chBtn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-live-ch-idx]');
+        if (!chBtn) return;
+        const idx = Number(chBtn.dataset.liveChIdx);
+        if (isFinite(idx) && idx >= 0 && this.currentOptions.onSelectChannel) {
+          this.currentOptions.onSelectChannel(idx);
+        }
+      });
+    }
+
+    if (liveSourcesEl) {
+      liveSourcesEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const itemBtn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-live-src-idx]');
+        if (!itemBtn) return;
+        const idx = Number(itemBtn.dataset.liveSrcIdx);
+        if (isFinite(idx) && idx >= 0 && idx < this.alternatives.length && idx !== this.activeAlternativeIndex) {
+          this.switchLiveStreamIndex(idx);
+        }
+      });
+    }
+
     if (wrapper && osd) {
       // Desktop / non-touch click toggles OSD
       wrapper.addEventListener('click', (e) => {
         if (Date.now() - this.lastTouchGestureAt < 500) return;
         const target = e.target as HTMLElement | null;
-        if (target && target.closest('#player-osd, #player-close-btn')) return;
+        if (target && target.closest('#player-osd, #player-close-btn, #player-live-sources, #player-live-channels')) return;
         if (osd.classList.contains('visible')) {
           osd.classList.remove('visible');
           closeBtn?.classList.remove('visible');
+          liveSourcesEl?.classList.remove('visible');
+          liveChannelsEl?.classList.remove('visible');
         } else {
           const paused = this.videoEl ? this.videoEl.paused : false;
           this.showOsd(paused ? 'Duraklatıldı' : 'Oynatılıyor', paused ? 0 : 3500);
@@ -500,7 +651,7 @@ export class VideoPlayer {
         'touchstart',
         (e) => {
           const target = e.target as HTMLElement | null;
-          if (target && target.closest('#player-osd, #player-close-btn')) {
+          if (target && target.closest('#player-osd, #player-close-btn, #player-live-sources, #player-live-channels')) {
             startedInUi = true;
             return;
           }
@@ -787,6 +938,10 @@ export class VideoPlayer {
         const action = btn.dataset.action;
         if (action === 'close') {
           this.close();
+        } else if (action === 'prev-ch') {
+          this.currentOptions.onChannelStep?.(-1);
+        } else if (action === 'next-ch') {
+          this.currentOptions.onChannelStep?.(1);
         } else if (action === 'rew') {
           this.applySeek(-1);
         } else if (action === 'fwd') {
@@ -794,7 +949,11 @@ export class VideoPlayer {
         } else if (action === 'toggle') {
           this.togglePlayPause();
         } else if (action === 'audio') {
-          this.handleAudioOrLangSwitch();
+          if (this.currentOptions.isLive) {
+            this.handleLiveSourceStep(1);
+          } else {
+            this.handleAudioOrLangSwitch();
+          }
         } else if (action === 'sub') {
           this.handleSubtitleSwitch();
         }
@@ -823,6 +982,37 @@ export class VideoPlayer {
       this.videoEl.pause();
       this.showOsd('Duraklatıldı', 0);
     }
+  }
+
+  public showLoading(
+    title: string,
+    message = 'Yayın hazırlanıyor...',
+    options: Pick<
+      PlayOptions,
+      'isLive' | 'onChannelStep' | 'liveChannels' | 'activeChannelIndex' | 'liveCategoryName' | 'onSelectChannel'
+    > = {}
+  ): void {
+    this.playSessionId += 1;
+    this.destroyMedia();
+    this.currentTitle = title;
+    this.currentOptions = { ...options };
+    this.currentMediaId = '';
+    this.alternatives = [];
+    this.activeAlternativeIndex = 0;
+    this.subtitles = [];
+    this.activeCues = [];
+    this.container.classList.remove('hidden');
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    this.container.innerHTML = `
+      <div class="player-wrapper">
+        ${this.renderOsdMarkup(title)}
+      </div>
+    `;
+    this.bindTouchControls();
+    this.showOsd(message, 0);
   }
 
   public showStatus(message: string, durationMs = 3000): void {
@@ -1558,6 +1748,15 @@ export class VideoPlayer {
   private refreshOsdHints(): void {
     const hintsEl = this.container.querySelector('#player-osd-hints');
     if (!hintsEl) return;
+    if (this.currentOptions.isLive) {
+      const chHint = this.currentOptions.onChannelStep ? '<span>CH▲/▼ Kanal Değiştir</span>' : '';
+      const srcHint =
+        this.alternatives.length > 1
+          ? `<span>▲/▼ Yayın (${this.activeAlternativeIndex + 1}/${this.alternatives.length}): ${this.escapeHtml(this.activeAudioLabel)}</span>`
+          : `<span>● ${this.escapeHtml(this.activeAudioLabel || 'Canlı Yayın')}</span>`;
+      hintsEl.innerHTML = `${chHint}${srcHint}`;
+      return;
+    }
     const subLabel =
       this.activeSubtitleIndex >= 0 && this.subtitles[this.activeSubtitleIndex]
         ? this.subtitles[this.activeSubtitleIndex].label
@@ -1758,16 +1957,41 @@ export class VideoPlayer {
     this.showOsd(`Altyazı: ${label}`, 3000);
   }
 
+  private switchLiveStreamIndex(targetIdx: number): void {
+    if (targetIdx < 0 || targetIdx >= this.alternatives.length) return;
+    const nextStream = this.alternatives[targetIdx];
+    this.play(this.currentTitle, nextStream, {
+      ...this.currentOptions,
+      activeStreamIndex: targetIdx,
+      startPositionSec: undefined,
+      initialPreference: { streamLabel: nextStream.label },
+    });
+    this.showOsd(`Yayın (${targetIdx + 1}/${this.alternatives.length}): ${nextStream.label}`, 4000);
+  }
+
+  private handleLiveSourceStep(delta: -1 | 1): void {
+    if (this.alternatives.length <= 1) {
+      this.showOsd('Tek yayın kaynağı mevcut', 2000);
+      return;
+    }
+    const nextIdx = (this.activeAlternativeIndex + delta + this.alternatives.length) % this.alternatives.length;
+    this.switchLiveStreamIndex(nextIdx);
+  }
+
   private showOsd(label: string, durationMs = 2500): void {
     this.currentLabelPrefix = label;
     const osd = this.container.querySelector('#player-osd');
     const closeBtn = this.container.querySelector('#player-close-btn');
+    const liveSourcesEl = this.container.querySelector('#player-live-sources');
+    const liveChannelsEl = this.container.querySelector('#player-live-channels');
     const titleEl = this.container.querySelector('.player-osd-title');
     if (titleEl) titleEl.textContent = this.currentTitle;
     this.refreshOsdProgress();
     this.refreshOsdHints();
     if (osd) osd.classList.add('visible');
     if (closeBtn) closeBtn.classList.add('visible');
+    if (liveSourcesEl) liveSourcesEl.classList.add('visible');
+    if (liveChannelsEl) liveChannelsEl.classList.add('visible');
 
     if (this.osdTimer !== null) {
       window.clearTimeout(this.osdTimer);
@@ -1786,6 +2010,8 @@ export class VideoPlayer {
       this.osdTimer = window.setTimeout(() => {
         osd?.classList.remove('visible');
         closeBtn?.classList.remove('visible');
+        liveSourcesEl?.classList.remove('visible');
+        liveChannelsEl?.classList.remove('visible');
         if (this.osdTickTimer !== null) {
           window.clearInterval(this.osdTickTimer);
           this.osdTickTimer = null;
@@ -1870,6 +2096,47 @@ export class VideoPlayer {
     this.persistProgress();
   }
 
+  private applyLiveDvrSeek(direction: -1 | 1): void {
+    const step = this.getProgressiveSeekStep(direction);
+    if (!step) return;
+
+    if (this.usingAvPlay) {
+      const avplay = getAvPlay();
+      if (!avplay) return;
+      try {
+        if (direction > 0) {
+          avplay.jumpForward(step.seconds * 1000);
+        } else {
+          avplay.jumpBackward(step.seconds * 1000);
+        }
+        this.showOsd(step.label, 2500);
+      } catch {
+        this.showOsd('Bu yayın geri sarmayı desteklemiyor', 2500);
+      }
+      return;
+    }
+
+    if (!this.videoEl) return;
+    try {
+      const seekable = this.videoEl.seekable;
+      if (!seekable || seekable.length === 0) {
+        this.showOsd('Bu yayın geri sarmayı desteklemiyor', 2500);
+        return;
+      }
+      const rangeStart = seekable.start(0);
+      const rangeEnd = seekable.end(seekable.length - 1);
+      if (!isFinite(rangeStart) || !isFinite(rangeEnd) || rangeEnd - rangeStart < 12) {
+        this.showOsd('Bu yayın geri sarmayı desteklemiyor', 2500);
+        return;
+      }
+      const target = Math.min(rangeEnd - 1, Math.max(rangeStart, this.videoEl.currentTime + direction * step.seconds));
+      this.videoEl.currentTime = target;
+      this.showOsd(step.label, 2500);
+    } catch {
+      this.showOsd('Bu yayın geri sarmayı desteklemiyor', 2500);
+    }
+  }
+
   private handleKeyDown(e: KeyboardEvent): void {
     if (e.keyCode === 10009 || e.key === 'Escape' || e.keyCode === 413) {
       e.preventDefault();
@@ -1878,9 +2145,42 @@ export class VideoPlayer {
       return;
     }
 
+    // Live TV remote Channel Up / Down keys:
+    // ChannelUp moves UP in the visual channel list (-1), ChannelDown moves DOWN (+1)
+    if (this.currentOptions.isLive && this.currentOptions.onChannelStep) {
+      if (
+        e.keyCode === 427 ||
+        e.key === 'ChannelUp' ||
+        e.key === 'PageUp' ||
+        e.keyCode === 33 ||
+        e.keyCode === 166
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.currentOptions.onChannelStep(-1);
+        return;
+      }
+      if (
+        e.keyCode === 428 ||
+        e.key === 'ChannelDown' ||
+        e.key === 'PageDown' ||
+        e.keyCode === 34 ||
+        e.keyCode === 167
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.currentOptions.onChannelStep(1);
+        return;
+      }
+    }
+
     if (e.key === 'ArrowRight' || e.keyCode === 417) {
       e.preventDefault();
       e.stopPropagation();
+      if (this.currentOptions.isLive) {
+        this.applyLiveDvrSeek(1);
+        return;
+      }
       this.applySeek(1);
       return;
     }
@@ -1888,6 +2188,10 @@ export class VideoPlayer {
     if (e.key === 'ArrowLeft' || e.keyCode === 412) {
       e.preventDefault();
       e.stopPropagation();
+      if (this.currentOptions.isLive) {
+        this.applyLiveDvrSeek(-1);
+        return;
+      }
       this.applySeek(-1);
       return;
     }
@@ -1895,14 +2199,22 @@ export class VideoPlayer {
     if (e.key === 'ArrowUp') {
       e.preventDefault();
       e.stopPropagation();
-      this.handleAudioOrLangSwitch();
+      if (this.currentOptions.isLive) {
+        this.handleLiveSourceStep(-1);
+      } else {
+        this.handleAudioOrLangSwitch();
+      }
       return;
     }
 
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       e.stopPropagation();
-      this.handleSubtitleSwitch();
+      if (this.currentOptions.isLive) {
+        this.handleLiveSourceStep(1);
+      } else {
+        this.handleSubtitleSwitch();
+      }
       return;
     }
 
