@@ -1,4 +1,5 @@
 import { SourceAdapter, SourceConfig } from '../types';
+import { canlitvAdapter } from './canlitv';
 import { demoAdapter } from './demo';
 import { dizilifeAdapter } from './dizilife';
 import { diziyouAdapter } from './diziyou';
@@ -6,6 +7,13 @@ import { fullhdFilmizleseneAdapter } from './fullhdfilmizlesene';
 import { kultfilmlerAdapter } from './kultfilmler';
 
 export const DEFAULT_SOURCES: SourceConfig[] = [
+  {
+    id: 'canlitv',
+    name: 'Canlı TV',
+    baseUrl: 'https://tr.canlitv.watch',
+    enabled: true,
+    description: 'Ulusal, haber, spor, çocuk ve belgesel canlı TV kanalları',
+  },
   {
     id: 'diziyou',
     name: 'Diziler',
@@ -37,6 +45,7 @@ export const DEFAULT_SOURCES: SourceConfig[] = [
 ];
 
 const ADAPTERS: Record<string, SourceAdapter> = {
+  canlitv: canlitvAdapter,
   fullhdfilmizlesene: fullhdFilmizleseneAdapter,
   diziyou: diziyouAdapter,
   kultfilmler: kultfilmlerAdapter,

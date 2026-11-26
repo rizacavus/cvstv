@@ -124,6 +124,7 @@ function formatTime(totalSec: number): string {
 export interface PlayOptions {
   referer?: string;
   mediaId?: string;
+  isLive?: boolean;
   alternatives?: VideoStream[];
   activeStreamIndex?: number;
   startPositionSec?: number;
@@ -874,9 +875,10 @@ export class VideoPlayer {
 
     this.onProgressCallback = options.onProgress;
     this.onEndedCallback = options.onEnded;
-    const saved = this.currentMediaId ? loadWatchProgress(this.currentMediaId) : null;
-    this.resumePositionSec =
-      options.startPositionSec && options.startPositionSec >= 10
+    const saved = !options.isLive && this.currentMediaId ? loadWatchProgress(this.currentMediaId) : null;
+    this.resumePositionSec = options.isLive
+      ? 0
+      : options.startPositionSec && options.startPositionSec >= 10
         ? options.startPositionSec
         : saved && saved.positionSec >= 10
           ? saved.positionSec
@@ -1231,6 +1233,18 @@ export class VideoPlayer {
             this.hls?.loadSource(proxiedUrl);
             return;
           }
+          if (this.currentOptions.isLive && this.alternatives.length > 1) {
+            const nextIdx = this.activeAlternativeIndex + 1;
+            if (nextIdx < this.alternatives.length) {
+              const nextStream = this.alternatives[nextIdx];
+              this.showOsd(`Alternatif yayına geçiliyor: ${nextStream.label}`, 3500);
+              this.play(this.currentTitle, nextStream, {
+                ...this.currentOptions,
+                activeStreamIndex: nextIdx,
+              });
+              return;
+            }
+          }
           this.showOsd(`Oynatma hatası: ${data.details || data.type}`, 5000);
         }
       });
@@ -1337,7 +1351,7 @@ export class VideoPlayer {
   }
 
   private persistProgress(): void {
-    if (!this.currentMediaId || (!this.usingAvPlay && !this.videoEl)) return;
+    if (this.currentOptions.isLive || !this.currentMediaId || (!this.usingAvPlay && !this.videoEl)) return;
     const { current, duration } = this.getPlaybackTimes();
     if (current >= 10) {
       saveWatchProgress(this.currentMediaId, current, duration);
@@ -1405,6 +1419,15 @@ export class VideoPlayer {
   private refreshOsdProgress(): void {
     const statusEl = this.container.querySelector('#player-osd-status');
     const fillEl = this.container.querySelector<HTMLElement>('#player-progress-fill');
+    if (this.currentOptions.isLive) {
+      if (statusEl) {
+        statusEl.textContent = `${this.currentLabelPrefix ? `${this.currentLabelPrefix} • ` : ''}● CANLI YAYIN`;
+      }
+      if (fillEl) {
+        fillEl.style.width = '100%';
+      }
+      return;
+    }
     const { current, duration } = this.getPlaybackTimes();
 
     if (statusEl) {
@@ -1677,7 +1700,7 @@ export class VideoPlayer {
       this.play(this.currentTitle, nextStream, {
         ...this.currentOptions,
         activeStreamIndex: nextIdx,
-        startPositionSec: current >= 10 ? Math.floor(current) : undefined,
+        startPositionSec: !this.currentOptions.isLive && current >= 10 ? Math.floor(current) : undefined,
         initialPreference: { streamLabel: nextStream.label },
       });
       this.emitTrackPreference();

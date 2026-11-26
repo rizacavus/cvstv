@@ -629,7 +629,42 @@ class CvsTvApp {
     }
   }
 
+  private getChannelInitials(title: string): string {
+    const words = (title || '')
+      .replace(/[^0-9A-Za-zÇĞİÖŞÜçğıöşü\s]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (words.length === 0) return 'TV';
+    if (words.length === 1) return words[0].slice(0, 3).toUpperCase();
+    return `${words[0][0] || ''}${words[1][0] || ''}`.toUpperCase();
+  }
+
+  private createTvCardMarkup(item: MediaItem, idx: number): string {
+    const initials = this.getChannelInitials(item.title);
+    const hasPoster = Boolean(item.poster);
+    return `
+      <div role="button" tabindex="0" class="media-card media-card--tv" data-index="${idx}" data-focusable="true">
+        <div class="tv-logo-wrap">
+          ${
+            hasPoster
+              ? `<img class="tv-logo-img" src="${item.poster}" alt="${item.title}" loading="lazy" onerror="this.style.display='none';if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}" />`
+              : ''
+          }
+          <div class="tv-logo-fallback" style="${hasPoster ? 'display:none' : 'display:flex'}">${initials}</div>
+          <span class="tv-live-pill"><span class="tv-live-dot"></span>CANLI</span>
+        </div>
+        <div class="tv-card-info">
+          <div class="tv-card-title">${item.title}</div>
+        </div>
+      </div>
+    `;
+  }
+
   private createMediaCardMarkup(item: MediaItem, idx: number): string {
+    if (this.viewMode === 'browse' && this.activeSourceId === 'canlitv') {
+      return this.createTvCardMarkup(item, idx);
+    }
     return `
       <div role="button" tabindex="0" class="media-card" data-index="${idx}" data-focusable="true">
         <div class="media-poster-wrap">
@@ -693,6 +728,8 @@ class CvsTvApp {
 
   private renderGrid(focusMode: 'grid' | 'category' | 'source' = 'grid'): void {
     const gridEl = document.querySelector('#media-grid')!;
+    const isTvGrid = this.viewMode === 'browse' && this.activeSourceId === 'canlitv';
+    gridEl.classList.toggle('media-grid--tv', isTvGrid);
     if (this.viewMode === 'history') {
       const entries = this.filterCollectionEntries(this.historyEntries);
       if (entries.length === 0) {
@@ -964,28 +1001,34 @@ class CvsTvApp {
         }
       }
 
+      const isLiveTv = source.id === 'canlitv' || detail.category === 'Canlı TV';
       const ageKind = isSeries ? 'SHOW' : 'MOVIE';
-      const initialAgeRating =
-        detail.ageRating || getCachedAgeRating(detail.title, detail.year, ageKind);
+      const initialAgeRating = isLiveTv
+        ? 'Genel İzleyici'
+        : detail.ageRating || getCachedAgeRating(detail.title, detail.year, ageKind);
 
       const badges: string[] = [];
-      if (detail.rating) badges.push(`<span class="detail-badge badge-imdb">IMDb ${detail.rating}</span>`);
-      if (detail.year) badges.push(`<span class="detail-badge">${detail.year}</span>`);
-      if (detail.duration) badges.push(`<span class="detail-badge">${detail.duration}</span>`);
-      if (detail.quality) badges.push(`<span class="detail-badge">${detail.quality}</span>`);
-      badges.push(
-        `<span class="detail-badge badge-age" id="detail-age-badge">Yaş Sınırı: ${initialAgeRating || 'Kontrol ediliyor...'}</span>`
-      );
-      if (savedProgress && savedProgress.positionSec >= 10) {
+      if (isLiveTv) {
+        badges.push('<span class="detail-badge badge-live">● CANLI YAYIN</span>');
+      } else {
+        if (detail.rating) badges.push(`<span class="detail-badge badge-imdb">IMDb ${detail.rating}</span>`);
+        if (detail.year) badges.push(`<span class="detail-badge">${detail.year}</span>`);
+        if (detail.duration) badges.push(`<span class="detail-badge">${detail.duration}</span>`);
+        if (detail.quality) badges.push(`<span class="detail-badge">${detail.quality}</span>`);
         badges.push(
-          `<span class="detail-badge badge-resume">Kaldığınız Yer: ${this.formatTimeShort(savedProgress.positionSec)}</span>`
+          `<span class="detail-badge badge-age" id="detail-age-badge">Yaş Sınırı: ${initialAgeRating || 'Kontrol ediliyor...'}</span>`
         );
-      } else if (isSeries && remembered && remembered.episodeTitle) {
-        const timePart =
-          remembered.positionSec >= 10 ? ` (${this.formatTimeShort(remembered.positionSec)})` : '';
-        badges.push(
-          `<span class="detail-badge badge-resume">Kaldığınız Bölüm: ${remembered.episodeTitle}${timePart}</span>`
-        );
+        if (savedProgress && savedProgress.positionSec >= 10) {
+          badges.push(
+            `<span class="detail-badge badge-resume">Kaldığınız Yer: ${this.formatTimeShort(savedProgress.positionSec)}</span>`
+          );
+        } else if (isSeries && remembered && remembered.episodeTitle) {
+          const timePart =
+            remembered.positionSec >= 10 ? ` (${this.formatTimeShort(remembered.positionSec)})` : '';
+          badges.push(
+            `<span class="detail-badge badge-resume">Kaldığınız Bölüm: ${remembered.episodeTitle}${timePart}</span>`
+          );
+        }
       }
 
       const metaRows: string[] = [];
@@ -1007,7 +1050,11 @@ class CvsTvApp {
 
       const streamsHtml =
         detail.streams.length > 0
-          ? `<div class="detail-section-label">Dil / Kaynak Seçimi (Oynatıcıda ▲ Dil/Ses • ▼ Altyazı)</div>` +
+          ? `<div class="detail-section-label">${
+              isLiveTv
+                ? 'Canlı Yayın Kaynakları (Oynatıcıda ▲ Yayın Değiştir)'
+                : 'Dil / Kaynak Seçimi (Oynatıcıda ▲ Dil/Ses • ▼ Altyazı)'
+            }</div>` +
             detail.streams
               .map(
                 (s, i) =>
@@ -1016,7 +1063,7 @@ class CvsTvApp {
               .join('')
           : isSeries
             ? ''
-            : '<div class="detail-desc">Oynatılabilir video kaynağı bulunamadı.</div>';
+            : '<div class="detail-desc">Oynatılabilir yayın kaynağı bulunamadı.</div>';
 
       const seriesLangPrefHtml = isSeries
         ? `
@@ -1070,9 +1117,22 @@ class CvsTvApp {
         ? `<div class="episode-list" id="episode-list">${renderEpisodesMarkup(currentEpisodes)}</div><div class="detail-desc hidden" id="episode-status"></div>`
         : '';
 
+      const detailPosterHtml = isLiveTv
+        ? `
+          <div class="detail-poster-tv">
+            ${
+              detail.poster
+                ? `<img class="detail-poster-tv-img" src="${detail.poster}" alt="${detail.title}" onerror="this.style.display='none';if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}" />`
+                : ''
+            }
+            <div class="tv-logo-fallback tv-logo-fallback--detail" style="${detail.poster ? 'display:none' : 'display:flex'}">${this.getChannelInitials(detail.title)}</div>
+          </div>
+        `
+        : `<img class="detail-poster" src="${detail.poster}" alt="${detail.title}" />`;
+
       const isFav = isFavorite(detail.id) || isFavorite(targetItem.id);
       modal.innerHTML = `
-        <div class="modal-card">
+        <div class="modal-card ${isLiveTv ? 'modal-card--tv' : ''}">
           <div class="modal-header">
             <h2>${detail.title}</h2>
             <div class="modal-header-actions">
@@ -1090,8 +1150,8 @@ class CvsTvApp {
               <button class="btn-secondary" id="detail-close-btn" data-focusable="true">Kapat</button>
             </div>
           </div>
-          <div class="detail-layout">
-            <img class="detail-poster" src="${detail.poster}" alt="${detail.title}" />
+          <div class="detail-layout ${isLiveTv ? 'detail-layout--tv' : ''}">
+            ${detailPosterHtml}
             <div class="detail-body">
               ${badges.length > 0 ? `<div class="detail-badges">${badges.join('')}</div>` : ''}
               <div class="detail-desc">${detail.description}</div>
@@ -1360,7 +1420,7 @@ class CvsTvApp {
               ? { ...currentMoviePref, streamLabel: picked.label }
               : { streamLabel: picked.label };
           saveTrackPreference(detail.id, initialMoviePref);
-          const existingProg = loadWatchProgress(detail.id);
+          const existingProg = isLiveTv ? null : loadWatchProgress(detail.id);
           saveWatchHistoryEntry({
             sourceId: source.id,
             item: buildHistoryItem(),
@@ -1371,6 +1431,7 @@ class CvsTvApp {
           this.player.play(detail.title, picked, {
             referer: source.baseUrl,
             mediaId: detail.id,
+            isLive: isLiveTv,
             alternatives: detail.streams,
             activeStreamIndex: idx,
             initialPreference: initialMoviePref,
@@ -1378,9 +1439,11 @@ class CvsTvApp {
               saveTrackPreference(detail.id, pref);
               updateWatchHistoryTrackPref(detail.id, pref);
             },
-            onProgress: (pos, dur) => {
-              updateWatchHistoryProgress(detail.id, pos, dur);
-            },
+            onProgress: isLiveTv
+              ? undefined
+              : (pos, dur) => {
+                  updateWatchHistoryProgress(detail.id, pos, dur);
+                },
           });
         });
       });

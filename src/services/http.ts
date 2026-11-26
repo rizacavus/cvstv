@@ -78,6 +78,12 @@ function isNativeApp(): boolean {
   }
 }
 
+export function getCloudProxyOrigin(): string | null {
+  if (import.meta.env.DEV) return '';
+  const proxy = loadProxyUrl().trim().replace(/\/+$/, '');
+  return proxy ? proxy : null;
+}
+
 export function getProxyOrigin(): string | null {
   if (import.meta.env.DEV) return '';
   if (isNativeApp()) {
@@ -86,6 +92,33 @@ export function getProxyOrigin(): string | null {
   }
   const proxy = loadProxyUrl().trim().replace(/\/+$/, '');
   return proxy ? proxy : null;
+}
+
+export function buildCloudImageProxyUrl(imageUrl: string, referer?: string): string {
+  if (!imageUrl) return '';
+  const cloudProxy = getCloudProxyOrigin();
+  if (cloudProxy === null) return imageUrl;
+  let target = `${cloudProxy}/__hls?url=${encodeURIComponent(imageUrl)}`;
+  if (referer) {
+    target += `&referer=${encodeURIComponent(referer)}`;
+  }
+  return target;
+}
+
+export async function fetchTextViaCloudProxy(url: string, referer?: string): Promise<string> {
+  const cloudProxy = getCloudProxyOrigin();
+  if (cloudProxy !== null) {
+    let targetUrl = `${cloudProxy}/__proxy?url=${encodeURIComponent(url)}`;
+    if (referer) {
+      targetUrl += `&referer=${encodeURIComponent(referer)}`;
+    }
+    try {
+      return await doGetText(targetUrl);
+    } catch {
+      // Fallback to standard fetchText
+    }
+  }
+  return fetchText(url, referer);
 }
 
 async function nativeHttpRequest(

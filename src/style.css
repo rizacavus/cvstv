@@ -2022,3 +2022,256 @@ html.platform-responsive .pin-key {
 html.platform-touch .settings-pin-status {
   font-size: 12px;
 }
+
+/* ===== Live TV Compact Channel Grid & Detail Modal ===== */
+.media-grid--tv {
+  margin: -8px;
+}
+
+.media-card--tv {
+  width: calc(12.5% - 16px);
+  margin: 8px;
+  background-color: #161d2b;
+  border: 2px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  overflow: hidden;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+}
+
+.tv-logo-wrap {
+  position: relative;
+  width: 100%;
+  height: 112px;
+  background: linear-gradient(145deg, #f1f5f9 0%, #dbe4f0 100%);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  padding: 14px 16px;
+  overflow: hidden;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+}
+
+.tv-logo-img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+}
+
+.tv-logo-fallback {
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+  color: #f8fafc;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.28);
+}
+
+.tv-live-pill {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  background-color: rgba(229, 9, 20, 0.92);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.tv-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: #ffffff;
+  margin-right: 4px;
+  display: inline-block;
+}
+
+.tv-card-info {
+  padding: 10px 10px 11px;
+  background-color: #161d2b;
+  text-align: center;
+}
+
+.tv-card-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.media-card--tv:focus {
+  background-color: #243047;
+  border-color: #ffffff;
+  box-shadow: 0 0 0 4px #e50914, 0 10px 26px rgba(229, 9, 20, 0.55);
+  -webkit-transform: scale(1.05);
+  transform: scale(1.05);
+  z-index: 4;
+}
+
+.media-card--tv:focus .tv-card-info {
+  background-color: #e50914;
+}
+
+.media-card--tv:focus .tv-card-title {
+  color: #ffffff;
+}
+
+/* Live TV Compact Detail Modal */
+.modal-card--tv {
+  max-width: 1080px;
+}
+
+.detail-layout--tv {
+  -webkit-align-items: flex-start;
+  align-items: flex-start;
+}
+
+.detail-poster-tv {
+  width: 260px;
+  height: 164px;
+  border-radius: 16px;
+  background: linear-gradient(145deg, #f1f5f9 0%, #dbe4f0 100%);
+  padding: 20px 24px;
+  margin-right: 32px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.detail-poster-tv-img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+}
+
+.tv-logo-fallback--detail {
+  width: 96px;
+  height: 96px;
+  font-size: 36px;
+  border-radius: 22px;
+}
+
+.badge-live {
+  background-color: #e50914;
+  color: #ffffff;
+  border-color: #ff3b47;
+}
+
+/* Responsive Live TV Channel Grid on Android Tablets & Phones */
+@media (max-width: 1280px) {
+  html.platform-responsive .media-card--tv {
+    width: calc(16.6666% - 14px);
+    margin: 7px;
+  }
+}
+
+@media (max-width: 1024px) {
+  html.platform-responsive .media-card--tv {
+    width: calc(20% - 12px);
+    margin: 6px;
+  }
+
+  html.platform-responsive .tv-logo-wrap {
+    height: 92px;
+    padding: 10px 12px;
+  }
+
+  html.platform-responsive .tv-card-title {
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 767px), (max-height: 520px) {
+  html.platform-responsive .media-grid--tv {
+    margin: -5px;
+  }
+
+  html.platform-responsive .media-card--tv {
+    width: calc(25% - 10px);
+    margin: 5px;
+    border-radius: 10px;
+  }
+
+  html.platform-responsive .tv-logo-wrap {
+    height: 70px;
+    padding: 8px 10px;
+  }
+
+  html.platform-responsive .tv-logo-fallback {
+    width: 44px;
+    height: 44px;
+    font-size: 16px;
+    border-radius: 10px;
+  }
+
+  html.platform-responsive .tv-live-pill {
+    font-size: 9px;
+    padding: 1px 5px;
+    top: 4px;
+    right: 4px;
+  }
+
+  html.platform-responsive .tv-live-dot {
+    width: 4px;
+    height: 4px;
+    margin-right: 3px;
+  }
+
+  html.platform-responsive .tv-card-info {
+    padding: 6px 6px 7px;
+  }
+
+  html.platform-responsive .tv-card-title {
+    font-size: 11px;
+  }
+
+  html.platform-responsive .detail-poster-tv {
+    width: 160px;
+    height: 100px;
+    padding: 12px 16px;
+    margin: 0 auto 12px;
+  }
+}
+
+@media (max-width: 520px) and (min-height: 521px) {
+  html.platform-responsive .media-card--tv {
+    width: calc(33.3333% - 10px);
+    margin: 5px;
+  }
+}
