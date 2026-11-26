@@ -17,12 +17,26 @@
             );
           }
           document.documentElement.classList.add('platform-responsive');
-          var isTouch =
-            'ontouchstart' in window ||
-            (navigator.maxTouchPoints && navigator.maxTouchPoints > 0) ||
-            (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-          if (isTouch) {
-            document.documentElement.classList.add('platform-touch');
+          var isAndroidTv = false;
+          try {
+            if (window.AndroidWebFetch && typeof window.AndroidWebFetch.isAndroidTv === 'function') {
+              isAndroidTv = Boolean(window.AndroidWebFetch.isAndroidTv());
+            }
+          } catch (e) {}
+          if (!isAndroidTv) {
+            isAndroidTv = /Android.*(?:TV|BRAVIA|AFT[A-Z0-9]|MIBOX|SHIELD|Chromecast|GoogleTV|SMART-TV)/i.test(
+              navigator.userAgent || ''
+            );
+          }
+          if (isAndroidTv) {
+            document.documentElement.classList.add('platform-android-tv');
+          } else {
+            var isTouch =
+              navigator.maxTouchPoints > 0 &&
+              Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+            if (isTouch) {
+              document.documentElement.classList.add('platform-touch');
+            }
           }
         }
       })();

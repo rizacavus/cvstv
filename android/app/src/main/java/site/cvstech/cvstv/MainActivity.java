@@ -213,16 +213,42 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private boolean isAndroidTvDevice() {
+        try {
+            android.app.UiModeManager uiModeManager =
+                (android.app.UiModeManager) getSystemService(android.content.Context.UI_MODE_SERVICE);
+            if (
+                uiModeManager != null &&
+                uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION
+            ) {
+                return true;
+            }
+            android.content.pm.PackageManager pm = getPackageManager();
+            if (pm != null) {
+                boolean hasLeanback = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+                boolean hasTouch = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN);
+                if (hasLeanback && !hasTouch) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {
+            // Ignore
+        }
+        return false;
+    }
+
     private void pushSafeInsetsToWebView() {
         if (this.bridge == null) return;
         WebView webView = this.bridge.getWebView();
         if (webView == null) return;
+        final boolean tvMode = isAndroidTvDevice();
         final String js =
             "var r=document.documentElement;if(r&&r.style){"
                 + "r.style.setProperty('--safe-top','" + safeTopPx + "px');"
                 + "r.style.setProperty('--safe-right','" + safeRightPx + "px');"
                 + "r.style.setProperty('--safe-bottom','" + safeBottomPx + "px');"
                 + "r.style.setProperty('--safe-left','" + safeLeftPx + "px');"
+                + (tvMode ? "r.classList.remove('platform-touch');r.classList.add('platform-android-tv');" : "")
                 + "}";
         webView.post(() -> webView.evaluateJavascript(js, null));
     }
@@ -645,6 +671,11 @@ public class MainActivity extends BridgeActivity {
     }
 
     private class AndroidWebFetchBridge {
+        @JavascriptInterface
+        public boolean isAndroidTv() {
+            return isAndroidTvDevice();
+        }
+
         @JavascriptInterface
         public String getLocalProxyUrl() {
             return localProxyPort > 0 ? "http://127.0.0.1:" + localProxyPort : "";

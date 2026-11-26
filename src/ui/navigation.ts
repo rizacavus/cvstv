@@ -12,6 +12,16 @@ export class SpatialNavigator {
 
   public init(): void {
     window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener(
+      'touchstart',
+      () => {
+        if (!document.documentElement.classList.contains('platform-android-tv')) {
+          document.documentElement.classList.add('platform-touch');
+          document.documentElement.classList.remove('platform-dpad');
+        }
+      },
+      { passive: true }
+    );
     try {
       const tizen = (window as unknown as { tizen?: { tvinputdevice?: { registerKeyBatch: (k: string[]) => void } } }).tizen;
       tizen?.tvinputdevice?.registerKeyBatch([
@@ -89,6 +99,9 @@ export class SpatialNavigator {
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
       return;
     }
+
+    document.documentElement.classList.remove('platform-touch');
+    document.documentElement.classList.add('platform-dpad');
 
     e.preventDefault();
     const modal =
