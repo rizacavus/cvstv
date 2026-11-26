@@ -209,8 +209,9 @@ export class VideoPlayer {
         ? this.currentOptions.activeChannelIndex
         : 0;
 
-    // Fit cleanly on screen with the active channel dead-center
-    const radius = window.innerHeight <= 560 ? 2 : 5;
+    // Dynamically adapt visible channel count to viewport height so list never overlaps OSD
+    const vh = window.innerHeight || 1080;
+    const radius = vh <= 430 ? 1 : vh <= 620 ? 2 : vh <= 820 ? 3 : 5;
     const maxVisible = radius * 2 + 1;
     const indices: number[] = [];
     if (total <= maxVisible) {

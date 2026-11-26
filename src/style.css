@@ -2537,16 +2537,24 @@ html.platform-touch .settings-pin-status {
 
 @media (max-width: 767px), (max-height: 520px) {
   html.platform-responsive .player-live-channels {
-    top: 12px;
-    left: 12px;
-    width: 210px;
-    max-height: calc(100vh - 150px);
+    top: max(48px, var(--safe-top));
+    left: max(8px, var(--safe-left));
+    bottom: 126px;
+    max-height: none;
+    width: 215px;
     padding: 8px 10px;
+  }
+
+  html.platform-responsive .player-live-channels-list {
+    overflow-y: auto;
+    -webkit-flex: 1 1 auto;
+    flex: 1 1 auto;
   }
 
   html.platform-responsive .player-live-channels-header {
     font-size: 12px;
-    margin-bottom: 6px;
+    margin-bottom: 5px;
+    padding-bottom: 4px;
   }
 
   html.platform-responsive .player-live-ch-item {
@@ -2555,19 +2563,72 @@ html.platform-touch .settings-pin-status {
     margin-bottom: 4px;
   }
 
+  html.platform-responsive .player-live-ch-item.active {
+    font-size: 12px;
+  }
+
   html.platform-responsive .player-live-ch-num {
-    min-width: 20px;
+    min-width: 18px;
     font-size: 10px;
   }
 
   html.platform-responsive .player-live-ch-logo-box {
-    width: 32px;
-    height: 22px;
+    width: 30px;
+    height: 20px;
     margin-right: 6px;
     padding: 2px 3px;
   }
 
   html.platform-responsive .player-live-channels-hint {
-    font-size: 10px;
+    display: none;
+  }
+
+  html.platform-responsive .player-live-sources {
+    top: max(48px, var(--safe-top));
+    right: max(8px, var(--safe-right));
+    bottom: auto;
+    max-height: calc(100vh - 178px);
+    overflow-y: auto;
+    min-width: 0;
+    width: 185px;
+    max-width: 44%;
+    padding: 8px 10px;
+  }
+
+  html.platform-responsive .player-live-sources-hint {
+    display: none;
+  }
+}
+
+/* Portrait phone: split left & right overlays proportionally so they never overlap */
+@media (max-width: 600px) and (orientation: portrait) {
+  html.platform-responsive .player-live-channels {
+    top: max(50px, var(--safe-top));
+    left: max(8px, var(--safe-left));
+    bottom: 136px;
+    width: calc(53% - 12px);
+  }
+
+  html.platform-responsive .player-live-sources {
+    top: max(50px, var(--safe-top));
+    right: max(8px, var(--safe-right));
+    width: calc(44% - 12px);
+    max-width: calc(44% - 12px);
+    max-height: calc(100vh - 190px);
+  }
+}
+
+/* Landscape phone: keep both overlays well above bottom player bar */
+@media (max-height: 520px) {
+  html.platform-responsive .player-live-channels {
+    top: max(8px, var(--safe-top));
+    bottom: 112px;
+    width: 220px;
+  }
+
+  html.platform-responsive .player-live-sources {
+    top: max(44px, var(--safe-top));
+    max-height: calc(100vh - 160px);
+    width: 190px;
   }
 }
