@@ -58,8 +58,9 @@ class CvsTvApp {
 
   constructor() {
     this.sources = loadSavedSources(DEFAULT_SOURCES);
+    const enabledSources = this.getEnabledSources();
     this.activeSourceId =
-      this.sources.find((s) => s.id === 'fullhdfilmizlesene')?.id || this.sources[0].id;
+      enabledSources.find((s) => s.id === 'fullhdfilmizlesene')?.id || enabledSources[0].id;
     this.resetActiveCategoryToFirst();
     this.navigator = new SpatialNavigator({
       onBack: () => this.handleBack(),
@@ -300,8 +301,14 @@ class CvsTvApp {
     }
   }
 
+  private getEnabledSources(): SourceConfig[] {
+    const list = this.sources.filter((s) => s.enabled !== false);
+    return list.length > 0 ? list : [this.sources[0]];
+  }
+
   private getActiveSource(): SourceConfig {
-    return this.sources.find((s) => s.id === this.activeSourceId) || this.sources[0];
+    const enabled = this.getEnabledSources();
+    return enabled.find((s) => s.id === this.activeSourceId) || enabled[0];
   }
 
   private resetActiveCategoryToFirst(): void {
@@ -352,7 +359,7 @@ class CvsTvApp {
 
   private renderSourceTabs(): void {
     const tabsEl = document.querySelector('#source-tabs')!;
-    const sourceButtonsHtml = this.sources
+    const sourceButtonsHtml = this.getEnabledSources()
       .map(
         (s) => `
         <button
@@ -659,9 +666,11 @@ class CvsTvApp {
     return `${words[0][0] || ''}${words[1][0] || ''}`.toUpperCase();
   }
 
-  private createTvCardMarkup(item: MediaItem, idx: number): string {
+  private createTvCardMarkup(item: MediaItem, idx: number, isRadio = false): string {
     const initials = this.getChannelInitials(item.title);
     const hasPoster = Boolean(item.poster);
+    const pillClass = isRadio ? 'tv-live-pill tv-live-pill--radio' : 'tv-live-pill';
+    const pillText = isRadio ? 'RADYO' : 'CANLI';
     return `
       <div role="button" tabindex="0" class="media-card media-card--tv" data-index="${idx}" data-focusable="true">
         <div class="tv-logo-wrap">
@@ -671,7 +680,7 @@ class CvsTvApp {
               : ''
           }
           <div class="tv-logo-fallback" style="${hasPoster ? 'display:none' : 'display:flex'}">${initials}</div>
-          <span class="tv-live-pill"><span class="tv-live-dot"></span>CANLI</span>
+          <span class="${pillClass}"><span class="tv-live-dot"></span>${pillText}</span>
         </div>
         <div class="tv-card-info">
           <div class="tv-card-title">${item.title}</div>
@@ -681,8 +690,8 @@ class CvsTvApp {
   }
 
   private createMediaCardMarkup(item: MediaItem, idx: number): string {
-    if (this.viewMode === 'browse' && this.activeSourceId === 'canlitv') {
-      return this.createTvCardMarkup(item, idx);
+    if (this.viewMode === 'browse' && (this.activeSourceId === 'canlitv' || this.activeSourceId === 'radyo')) {
+      return this.createTvCardMarkup(item, idx, this.activeSourceId === 'radyo');
     }
     return `
       <div role="button" tabindex="0" class="media-card" data-index="${idx}" data-focusable="true">
@@ -703,8 +712,8 @@ class CvsTvApp {
       card.addEventListener('click', () => {
         this.lastFocusedCard = card;
         const idx = Number(card.dataset.index);
-        if (this.viewMode === 'browse' && this.activeSourceId === 'canlitv') {
-          void this.openLiveChannelDirect(this.items[idx], this.items, idx, 'canlitv');
+        if (this.viewMode === 'browse' && (this.activeSourceId === 'canlitv' || this.activeSourceId === 'radyo')) {
+          void this.openLiveChannelDirect(this.items[idx], this.items, idx, this.activeSourceId);
           return;
         }
         this.openDetailModal(this.items[idx]);
@@ -726,16 +735,19 @@ class CvsTvApp {
     const adapter = getAdapter(source.id);
     if (!adapter) return;
 
+    const isRadio = source.id === 'radyo';
     const liveChannels = channelList.map((ch) => ({ title: ch.title, poster: ch.poster }));
     const activeCatObj = adapter.getCategories
       ? adapter.getCategories().find((c) => c.id === this.activeCategoryId)
       : undefined;
     const liveCategoryName =
       this.viewMode === 'favorites'
-        ? 'Favori Kanallar'
+        ? isRadio
+          ? 'Favori Radyolar'
+          : 'Favori Kanallar'
         : this.viewMode === 'history'
           ? 'Son İzlenenler'
-          : activeCatObj?.name || 'Canlı TV';
+          : activeCatObj?.name || (isRadio ? 'Radyo' : 'Canlı TV');
 
     const selectChannelAt = (targetIdx: number) => {
       if (targetIdx < 0 || targetIdx >= channelList.length) return;
@@ -758,8 +770,10 @@ class CvsTvApp {
           }
         : undefined;
 
-    this.player.showLoading(item.title, 'Canlı yayın bağlanıyor...', {
+    this.player.showLoading(item.title, isRadio ? 'Radyo yayını bağlanıyor...' : 'Canlı yayın bağlanıyor...', {
       isLive: true,
+      isRadio,
+      radioPoster: item.poster,
       onChannelStep: stepChannel,
       liveChannels,
       activeChannelIndex: channelIdx,
@@ -779,9 +793,11 @@ class CvsTvApp {
       }
 
       this.player.play(detail.title, detail.streams[0], {
-        referer: source.baseUrl,
+        referer: isRadio ? item.url : source.baseUrl,
         mediaId: detail.id,
         isLive: true,
+        isRadio,
+        radioPoster: detail.poster || item.poster,
         alternatives: detail.streams,
         activeStreamIndex: 0,
         onChannelStep: stepChannel,
@@ -837,7 +853,8 @@ class CvsTvApp {
 
   private renderGrid(focusMode: 'grid' | 'category' | 'source' = 'grid'): void {
     const gridEl = document.querySelector('#media-grid')!;
-    const isTvGrid = this.viewMode === 'browse' && this.activeSourceId === 'canlitv';
+    const isTvGrid =
+      this.viewMode === 'browse' && (this.activeSourceId === 'canlitv' || this.activeSourceId === 'radyo');
     gridEl.classList.toggle('media-grid--tv', isTvGrid);
     if (this.viewMode === 'history') {
       const entries = this.filterCollectionEntries(this.historyEntries);
@@ -1617,12 +1634,21 @@ class CvsTvApp {
     const demoItems = demoAdapter ? await demoAdapter.fetchHome('').catch(() => []) : [];
     const itemsHtml = this.sources
       .map((s) => {
+        const isEnabled = s.enabled !== false;
         const hasHostDigits = /\d+/.test(s.baseUrl.replace(/^https?:\/\//i, '').split('/')[0] || '');
         const incBtnHtml = hasHostDigits
           ? `<button class="btn-secondary settings-inc-btn" data-inc-source-id="${s.id}" title="Site adresindeki sayıyı 1 artır" data-focusable="true">+1</button>`
           : '';
         return `
         <div class="settings-item settings-row">
+          <button
+            type="button"
+            class="btn-secondary settings-toggle-btn ${isEnabled ? 'active' : ''}"
+            data-toggle-source-id="${s.id}"
+            data-enabled="${isEnabled ? '1' : '0'}"
+            title="Üst menüde göster / gizle"
+            data-focusable="true"
+          >${isEnabled ? 'Açık' : 'Kapalı'}</button>
           <div class="settings-input-box settings-name-box" tabindex="0" data-focusable="true">
             <input
               id="src-name-${s.id}"
@@ -1750,6 +1776,20 @@ class CvsTvApp {
       });
     });
 
+    modal.querySelectorAll<HTMLButtonElement>('.settings-toggle-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const currentlyOn = btn.dataset.enabled === '1';
+        if (currentlyOn) {
+          const onCount = modal.querySelectorAll('.settings-toggle-btn[data-enabled="1"]').length;
+          if (onCount <= 1) return; // Keep at least one menu option enabled
+        }
+        const nextOn = !currentlyOn;
+        btn.dataset.enabled = nextOn ? '1' : '0';
+        btn.textContent = nextOn ? 'Açık' : 'Kapalı';
+        btn.classList.toggle('active', nextOn);
+      });
+    });
+
     modal.querySelectorAll<HTMLButtonElement>('.settings-inc-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.incSourceId;
@@ -1779,6 +1819,13 @@ class CvsTvApp {
       changePinBtn.focus();
     });
     modal.querySelector('#settings-save-btn')?.addEventListener('click', () => {
+      modal.querySelectorAll<HTMLButtonElement>('.settings-toggle-btn').forEach((btn) => {
+        const id = btn.dataset.toggleSourceId!;
+        const target = this.sources.find((s) => s.id === id);
+        if (target) {
+          target.enabled = btn.dataset.enabled === '1';
+        }
+      });
       modal.querySelectorAll<HTMLInputElement>('input[data-source-name-id]').forEach((input) => {
         const id = input.dataset.sourceNameId!;
         const target = this.sources.find((s) => s.id === id);
@@ -1798,6 +1845,11 @@ class CvsTvApp {
         saveProxyUrl(proxyInput.value);
       }
       saveSources(this.sources);
+      const enabledSources = this.getEnabledSources();
+      if (!enabledSources.some((s) => s.id === this.activeSourceId)) {
+        this.activeSourceId = enabledSources[0].id;
+        this.resetActiveCategoryToFirst();
+      }
       this.closeModals();
       this.renderSourceTabs();
       this.renderCategoryBar();

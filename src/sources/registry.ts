@@ -5,6 +5,7 @@ import { dizilifeAdapter } from './dizilife';
 import { diziyouAdapter } from './diziyou';
 import { fullhdFilmizleseneAdapter } from './fullhdfilmizlesene';
 import { kultfilmlerAdapter } from './kultfilmler';
+import { radyoAdapter } from './radyo';
 
 export const DEFAULT_SOURCES: SourceConfig[] = [
   {
@@ -36,16 +37,24 @@ export const DEFAULT_SOURCES: SourceConfig[] = [
     description: 'Hem dizi hem film kaynağı (domain numarası +1 ile hızlı güncellenir)',
   },
   {
+    id: 'radyo',
+    name: 'Radyo',
+    baseUrl: 'https://www.canliradyodinle.fm',
+    enabled: true,
+    description: 'Kategorilere göre canlı radyo istasyonları',
+  },
+  {
     id: 'kultfilmler',
     name: 'Kült Filmler',
     baseUrl: 'https://kultfilmler.net',
-    enabled: true,
+    enabled: false,
     description: 'Türkçe altyazılı seçkin film ve aile/animasyon arşivi',
   },
 ];
 
 const ADAPTERS: Record<string, SourceAdapter> = {
   canlitv: canlitvAdapter,
+  radyo: radyoAdapter,
   fullhdfilmizlesene: fullhdFilmizleseneAdapter,
   diziyou: diziyouAdapter,
   kultfilmler: kultfilmlerAdapter,

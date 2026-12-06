@@ -321,11 +321,17 @@ const LEGACY_DEFAULT_NAMES: Record<string, string> = {
   diziyou: 'DiziYOU',
 };
 
+const KULT_DEFAULT_OFF_MIGRATION_KEY = 'cvstv_migrated_kult_off_v1';
+
 export function loadSavedSources(defaults: SourceConfig[]): SourceConfig[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.SOURCES);
     if (!raw) return defaults;
     const saved = JSON.parse(raw) as SourceConfig[];
+    const needsKultMigration = !localStorage.getItem(KULT_DEFAULT_OFF_MIGRATION_KEY);
+    if (needsKultMigration) {
+      localStorage.setItem(KULT_DEFAULT_OFF_MIGRATION_KEY, '1');
+    }
     return defaults.map((def) => {
       const match = saved.find((s) => s.id === def.id);
       if (!match) return def;
@@ -337,7 +343,13 @@ export function loadSavedSources(defaults: SourceConfig[]): SourceConfig[] {
         def.id === 'diziyou' && /diziyou\.(one|net)\b/i.test(savedBase)
           ? def.baseUrl
           : savedBase || def.baseUrl;
-      return { ...def, name, baseUrl, enabled: match.enabled };
+      const enabled =
+        needsKultMigration && def.id === 'kultfilmler'
+          ? false
+          : typeof match.enabled === 'boolean'
+            ? match.enabled
+            : def.enabled;
+      return { ...def, name, baseUrl, enabled };
     });
   } catch {
     return defaults;

@@ -130,6 +130,8 @@ export interface PlayOptions {
   referer?: string;
   mediaId?: string;
   isLive?: boolean;
+  isRadio?: boolean;
+  radioPoster?: string;
   alternatives?: VideoStream[];
   activeStreamIndex?: number;
   startPositionSec?: number;
@@ -280,6 +282,35 @@ export class VideoPlayer {
     `;
   }
 
+  private renderRadioStageMarkup(title: string): string {
+    if (!this.currentOptions.isRadio) return '';
+    const poster = this.currentOptions.radioPoster || '';
+    const initials = (title || 'FM')
+      .replace(/[^0-9A-Za-zÇĞİÖŞÜçğıöşü\s]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0] || '')
+      .join('')
+      .toUpperCase() || 'FM';
+    const artHtml = poster
+      ? `<img class="player-radio-logo" src="${this.escapeHtml(poster)}" alt="${this.escapeHtml(title)}" onerror="this.style.display='none';if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}" /><div class="player-radio-fallback" style="display:none">${this.escapeHtml(initials)}</div>`
+      : `<div class="player-radio-fallback" style="display:flex">${this.escapeHtml(initials)}</div>`;
+    return `
+      <div class="player-radio-stage">
+        <div class="player-radio-card">
+          <div class="player-radio-art">${artHtml}</div>
+          <div class="player-radio-badge"><span class="tv-live-dot"></span>CANLI RADYO</div>
+          <div class="player-radio-title">${this.escapeHtml(title)}</div>
+          <div class="player-radio-bars" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   private renderOsdMarkup(title: string): string {
     const isLive = Boolean(this.currentOptions.isLive);
     const liveControlsHtml = `
@@ -324,6 +355,7 @@ export class VideoPlayer {
     `;
     return `
       <div class="player-brightness-dimmer" id="player-brightness-dimmer"></div>
+      ${this.renderRadioStageMarkup(title)}
       <div class="player-subtitle" id="player-subtitle"></div>
       <div class="player-gesture-badge" id="player-gesture-badge"></div>
       <button type="button" class="player-close-btn" id="player-close-btn" data-action="close" tabindex="-1">✕ Kapat</button>
@@ -991,7 +1023,14 @@ export class VideoPlayer {
     message = 'Yayın hazırlanıyor...',
     options: Pick<
       PlayOptions,
-      'isLive' | 'onChannelStep' | 'liveChannels' | 'activeChannelIndex' | 'liveCategoryName' | 'onSelectChannel'
+      | 'isLive'
+      | 'isRadio'
+      | 'radioPoster'
+      | 'onChannelStep'
+      | 'liveChannels'
+      | 'activeChannelIndex'
+      | 'liveCategoryName'
+      | 'onSelectChannel'
     > = {}
   ): void {
     this.playSessionId += 1;
@@ -1113,7 +1152,7 @@ export class VideoPlayer {
     }
 
     const resolvedStream = this.withProxyIfNeeded(stream, referer);
-    const avplay = !import.meta.env.DEV ? getAvPlay() : null;
+    const avplay = !import.meta.env.DEV && !options.isRadio ? getAvPlay() : null;
     const isDirectHls = resolvedStream.url === stream.url && resolvedStream.type === 'hls';
 
     if (!import.meta.env.DEV && isDirectHls) {
@@ -1494,7 +1533,19 @@ export class VideoPlayer {
       this.handleStreamCompleted();
     });
     video.addEventListener('error', () => {
-      this.showOsd('Video yüklenemedi', 5000);
+      if (this.currentOptions.isLive && this.alternatives.length > 1) {
+        const nextIdx = this.activeAlternativeIndex + 1;
+        if (nextIdx < this.alternatives.length) {
+          const nextStream = this.alternatives[nextIdx];
+          this.showOsd(`Alternatif yayına geçiliyor: ${nextStream.label}`, 3500);
+          this.play(this.currentTitle, nextStream, {
+            ...this.currentOptions,
+            activeStreamIndex: nextIdx,
+          });
+          return;
+        }
+      }
+      this.showOsd(this.currentOptions.isRadio ? 'Radyo yayını açılamadı' : 'Video yüklenemedi', 5000);
     });
   }
 
