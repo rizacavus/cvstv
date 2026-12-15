@@ -266,6 +266,10 @@ class CvsTvApp {
       void CapApp.addListener('backButton', () => {
         const playerOpen = !document.querySelector('#player-overlay')?.classList.contains('hidden');
         if (playerOpen) {
+          if (this.player.isSpeedPanelOpen()) {
+            this.player.closeSpeedPanel();
+            return;
+          }
           this.player.close();
           return;
         }

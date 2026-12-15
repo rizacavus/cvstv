@@ -23,7 +23,16 @@ export class SpatialNavigator {
       { passive: true }
     );
     try {
-      const tizen = (window as unknown as { tizen?: { tvinputdevice?: { registerKeyBatch: (k: string[]) => void } } }).tizen;
+      const tizen = (
+        window as unknown as {
+          tizen?: {
+            tvinputdevice?: {
+              registerKeyBatch: (k: string[]) => void;
+              registerKey?: (k: string) => void;
+            };
+          };
+        }
+      ).tizen;
       tizen?.tvinputdevice?.registerKeyBatch([
         'MediaPlayPause',
         'MediaPlay',
@@ -34,6 +43,14 @@ export class SpatialNavigator {
         'ChannelUp',
         'ChannelDown',
       ]);
+      const extraKeys = ['ColorF2Yellow', 'ColorF3Blue', 'Info'];
+      for (const k of extraKeys) {
+        try {
+          tizen?.tvinputdevice?.registerKey?.(k);
+        } catch {
+          // Optional key on older Tizen models
+        }
+      }
     } catch {
       // Ignore on non-Tizen browsers
     }

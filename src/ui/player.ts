@@ -38,8 +38,16 @@ interface AvPlayApi {
   getState(): string;
   getCurrentTime(): number;
   getDuration(): number;
+  setSpeed?: (speed: number) => void;
   getTotalTrackInfo?: () => AvPlayTrackInfo[];
   setSelectTrack?: (trackType: string, trackIndex: number) => void;
+}
+
+const MOBILE_PLAYBACK_SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+const TIZEN_PLAYBACK_SPEEDS = [1, 1.25, 1.5, 1.75, 2, 3, 4, 6, 8, 10] as const;
+
+function formatSpeedLabel(speed: number): string {
+  return `${speed}x`;
 }
 
 interface SubtitleCue {
@@ -167,6 +175,8 @@ export class VideoPlayer {
   private seekDirection: -1 | 0 | 1 = 0;
   private playSessionId = 0;
   private currentOptions: PlayOptions = {};
+  private activeStream: VideoStream | null = null;
+  private switchingEngineForSpeed = false;
   private alternatives: VideoStream[] = [];
   private activeAlternativeIndex = 0;
   private activeAudioLabel = 'Varsayılan';
@@ -188,6 +198,18 @@ export class VideoPlayer {
   private touchHoldWasPlaying = false;
   private lastTouchGestureAt = 0;
   private webBrightness = 1;
+  private playbackSpeed = 1;
+  private speedPanelOpen = false;
+  private speedScrubTimer: number | null = null;
+  private speedPrevMuted = false;
+  private speedMutedByRate = false;
+  private singleTapTimer: number | null = null;
+  private lastTapAt = 0;
+  private lastTapZone: -1 | 0 | 1 = 0;
+  private doubleTapAccumSec = 0;
+  private doubleTapResetTimer: number | null = null;
+  private enterHoldTriggered = false;
+  private enterWasPlayingBeforePress = false;
   private onClose: () => void;
   private onProgressCallback?: (positionSec: number, durationSec: number) => void;
   private onEndedCallback?: () => void;
@@ -311,6 +333,50 @@ export class VideoPlayer {
     `;
   }
 
+  private renderSpeedPanelMarkup(): string {
+    if (this.currentOptions.isLive) return '';
+    const speeds = this.getAvailableSpeeds();
+    const activeIdx = this.getPlaybackSpeedIndex(this.playbackSpeed);
+    const pillsHtml = speeds
+      .map((spd, idx) => {
+        const active = idx === activeIdx ? ' active' : '';
+        return `<button type="button" class="player-speed-pill${active}" data-speed-idx="${idx}" tabindex="-1">${formatSpeedLabel(spd)}</button>`;
+      })
+      .join('');
+    const audioNote =
+      this.playbackSpeed <= 3
+        ? '3x dahil sesli oynatma'
+        : 'Sessiz hızlı ileri sarma';
+    return `
+      <div class="player-speed-panel" id="player-speed-panel" aria-hidden="true">
+        <div class="player-speed-header">
+          <div class="player-speed-title-wrap">
+            <span class="player-speed-title">Oynatma Hızı</span>
+            <span class="player-speed-value" id="player-speed-value">${formatSpeedLabel(this.playbackSpeed)}</span>
+          </div>
+          <div class="player-speed-actions">
+            <button type="button" class="player-speed-reset" id="player-speed-reset" data-speed-action="reset" tabindex="-1">1x</button>
+            <button type="button" class="player-speed-close" id="player-speed-close" data-speed-action="close" tabindex="-1">✕</button>
+          </div>
+        </div>
+        <div class="player-speed-slider-wrap" id="player-speed-slider-wrap">
+          <input
+            type="range"
+            class="player-speed-slider"
+            id="player-speed-slider"
+            min="0"
+            max="${speeds.length - 1}"
+            step="1"
+            value="${activeIdx}"
+            tabindex="-1"
+          />
+        </div>
+        <div class="player-speed-pills" id="player-speed-pills">${pillsHtml}</div>
+        <div class="player-speed-note" id="player-speed-note">${audioNote} • Sağa / sola kaydırarak ayarlayın</div>
+      </div>
+    `;
+  }
+
   private renderOsdMarkup(title: string): string {
     const isLive = Boolean(this.currentOptions.isLive);
     const liveControlsHtml = `
@@ -338,10 +404,12 @@ export class VideoPlayer {
         <div class="player-ctrl-side player-ctrl-side-right"></div>
       </div>
     `;
+    const speedBtnActive = this.playbackSpeed !== 1 ? ' active' : '';
     const vodControlsHtml = `
       <div class="player-touch-controls" id="player-touch-controls">
         <div class="player-ctrl-side player-ctrl-side-left">
           <button type="button" class="player-ctrl-btn" data-action="audio" tabindex="-1">🔊 Ses</button>
+          <button type="button" class="player-ctrl-btn player-ctrl-speed${speedBtnActive}" id="player-speed-btn" data-action="speed" tabindex="-1">⚡ ${formatSpeedLabel(this.playbackSpeed)}</button>
         </div>
         <div class="player-ctrl-center">
           <button type="button" class="player-ctrl-btn" data-action="rew" tabindex="-1">⏪ 10sn</button>
@@ -361,6 +429,7 @@ export class VideoPlayer {
       <button type="button" class="player-close-btn" id="player-close-btn" data-action="close" tabindex="-1">✕ Kapat</button>
       ${this.renderLiveChannelsMarkup()}
       ${this.renderLiveSourcesMarkup()}
+      ${this.renderSpeedPanelMarkup()}
       <div class="player-osd" id="player-osd">
         <div class="player-osd-row">
           <span class="player-osd-title">${this.escapeHtml(title)}</span>
@@ -504,6 +573,384 @@ export class VideoPlayer {
     if (badge) badge.classList.remove('visible');
   }
 
+  private isTizenTv(): boolean {
+    return Boolean(getAvPlay()) || /Tizen/i.test(navigator.userAgent || '');
+  }
+
+  private enablePitchPreservation(video: HTMLVideoElement): void {
+    const v = video as HTMLVideoElement & {
+      preservesPitch?: boolean;
+      webkitPreservesPitch?: boolean;
+      mozPreservesPitch?: boolean;
+    };
+    try {
+      v.preservesPitch = true;
+      v.webkitPreservesPitch = true;
+      v.mozPreservesPitch = true;
+    } catch {
+      // Ignore if read-only
+    }
+  }
+
+  private getAvailableSpeeds(): readonly number[] {
+    return this.isTizenTv() ? TIZEN_PLAYBACK_SPEEDS : MOBILE_PLAYBACK_SPEEDS;
+  }
+
+  private getPlaybackSpeedIndex(speed: number): number {
+    const speeds = this.getAvailableSpeeds();
+    let bestIdx = 0;
+    let bestDiff = Infinity;
+    for (let i = 0; i < speeds.length; i++) {
+      const diff = Math.abs(speeds[i] - speed);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  private stopSpeedScrub(): void {
+    if (this.speedScrubTimer !== null) {
+      window.clearInterval(this.speedScrubTimer);
+      this.speedScrubTimer = null;
+    }
+  }
+
+  public isSpeedPanelOpen(): boolean {
+    return this.speedPanelOpen;
+  }
+
+  public closeSpeedPanel(): void {
+    if (!this.speedPanelOpen) return;
+    this.speedPanelOpen = false;
+    const panel = this.container.querySelector<HTMLElement>('#player-speed-panel');
+    if (panel) {
+      panel.classList.remove('visible');
+      panel.setAttribute('aria-hidden', 'true');
+    }
+    const paused = this.isPlaybackPaused();
+    if (!paused) {
+      this.showOsd(this.getPlaybackStatusLabel(), 2500);
+    }
+  }
+
+  private openSpeedPanel(): void {
+    if (this.currentOptions.isLive) return;
+    this.speedPanelOpen = true;
+    this.syncSpeedPanelUi();
+    const panel = this.container.querySelector<HTMLElement>('#player-speed-panel');
+    if (panel) {
+      panel.classList.add('visible');
+      panel.setAttribute('aria-hidden', 'false');
+    }
+    this.showOsd(this.getPlaybackStatusLabel(), 0);
+  }
+
+  private toggleSpeedPanel(): void {
+    if (this.currentOptions.isLive) return;
+    if (this.speedPanelOpen) {
+      this.closeSpeedPanel();
+    } else {
+      this.openSpeedPanel();
+    }
+  }
+
+  private isPlaybackPaused(): boolean {
+    if (this.usingAvPlay) {
+      const avplay = getAvPlay();
+      if (!avplay) return false;
+      try {
+        return avplay.getState() !== 'PLAYING';
+      } catch {
+        return false;
+      }
+    }
+    return this.videoEl ? this.videoEl.paused : false;
+  }
+
+  private getPlaybackStatusLabel(): string {
+    const base = this.isPlaybackPaused() ? 'Duraklatıldı' : 'Oynatılıyor';
+    return this.playbackSpeed !== 1 ? `${base} (${formatSpeedLabel(this.playbackSpeed)})` : base;
+  }
+
+  private syncSpeedPanelUi(): void {
+    const idx = this.getPlaybackSpeedIndex(this.playbackSpeed);
+    const label = formatSpeedLabel(this.playbackSpeed);
+    const valEl = this.container.querySelector<HTMLElement>('#player-speed-value');
+    if (valEl) valEl.textContent = label;
+    const slider = this.container.querySelector<HTMLInputElement>('#player-speed-slider');
+    if (slider) slider.value = String(idx);
+    const noteEl = this.container.querySelector<HTMLElement>('#player-speed-note');
+    if (noteEl) {
+      noteEl.textContent =
+        this.playbackSpeed <= 3
+          ? '3x dahil sesli oynatma • Sağa / sola kaydırarak ayarlayın'
+          : 'Sessiz hızlı ileri sarma • Sağa / sola kaydırarak ayarlayın';
+    }
+    const speedBtn = this.container.querySelector<HTMLButtonElement>('#player-speed-btn');
+    if (speedBtn) {
+      speedBtn.textContent = `⚡ ${label}`;
+      speedBtn.classList.toggle('active', this.playbackSpeed !== 1);
+    }
+    const pills = this.container.querySelectorAll<HTMLButtonElement>('.player-speed-pill');
+    pills.forEach((pill) => {
+      const isMatch = Number(pill.dataset.speedIdx) === idx;
+      pill.classList.toggle('active', isMatch);
+      if (isMatch && this.speedPanelOpen) {
+        try {
+          pill.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+        } catch {
+          // Ignore on older WebKit
+        }
+      }
+    });
+  }
+
+  private applyPlaybackSpeed(speed: number, announce = true): void {
+    if (this.currentOptions.isLive) return;
+    const speeds = this.getAvailableSpeeds();
+    const idx = this.getPlaybackSpeedIndex(speed);
+    const targetSpeed = speeds[idx];
+    this.playbackSpeed = targetSpeed;
+    this.stopSpeedScrub();
+
+    if (this.usingAvPlay) {
+      const avplay = getAvPlay();
+      if (avplay) {
+        // On Tizen TV:
+        // - 1.25x..3x: hand off to HTML5 <video> for audible fast playback
+        // - 1x: normal AVPlay playback
+        // - 4x..10x: skip-preview via avplay.jumpForward (never freezes on HLS)
+        if (targetSpeed > 1 && targetSpeed <= 3 && this.activeStream) {
+          const { current } = this.getPlaybackTimes();
+          const streamToHandOff = this.activeStream;
+          this.resumePositionSec = current > 1 ? current : 0;
+          this.resumeApplied = false;
+          this.switchingEngineForSpeed = true;
+          this.stopAvPlayOnly();
+          this.playWithHtml5(this.currentTitle, streamToHandOff);
+          if (announce) {
+            this.showGestureBadge(`⚡ Hız: ${formatSpeedLabel(targetSpeed)}`, 1100);
+          }
+          return;
+        }
+        if (typeof avplay.setSpeed === 'function') {
+          try {
+            avplay.setSpeed(1);
+          } catch {
+            // Ignore
+          }
+        }
+        if (targetSpeed > 3) {
+          const tickMs = targetSpeed <= 4 ? 3000 : 2000;
+          const jumpSec = Math.max(9, Math.round((targetSpeed - 1) * (tickMs / 1000)));
+          this.speedScrubTimer = window.setInterval(() => {
+            const ap = getAvPlay();
+            if (!ap || !this.usingAvPlay || this.playbackSpeed <= 3) return;
+            try {
+              if (ap.getState() !== 'PLAYING') return;
+              ap.jumpForward(jumpSec * 1000);
+              this.refreshOsdProgress();
+            } catch {
+              // Ignore
+            }
+          }, tickMs);
+        }
+      }
+    } else if (this.videoEl) {
+      const video = this.videoEl;
+      this.enablePitchPreservation(video);
+
+      // On Tizen TV, 3x plays at 2x with audio ON (pitch-preserved) + monotonic +8s hop every 8s = 3x
+      if (this.isTizenTv() && targetSpeed > 2 && targetSpeed <= 3) {
+        if (this.speedMutedByRate) {
+          video.muted = this.speedPrevMuted;
+          this.speedMutedByRate = false;
+        }
+        try {
+          video.defaultPlaybackRate = 2;
+          video.playbackRate = 2;
+        } catch {
+          // Ignore
+        }
+        const jumpSec = 8;
+        const tickMs = Math.max(4000, Math.round((jumpSec / (targetSpeed - 2)) * 1000));
+        let monotonicTarget = video.currentTime || 0;
+        this.speedScrubTimer = window.setInterval(() => {
+          if (!this.videoEl || this.touchHoldActive || this.playbackSpeed <= 2 || this.playbackSpeed > 3) return;
+          if (this.videoEl.paused || this.videoEl.seeking) return;
+          const basePos = Math.max(this.videoEl.currentTime || 0, monotonicTarget);
+          const nextPos = basePos + jumpSec;
+          const dur = this.videoEl.duration;
+          if (isFinite(dur) && dur > 0 && nextPos >= dur - 0.5) {
+            this.videoEl.currentTime = dur;
+            this.stopSpeedScrub();
+            return;
+          }
+          monotonicTarget = nextPos;
+          this.videoEl.currentTime = nextPos;
+          this.refreshOsdProgress();
+        }, tickMs);
+      } else if (this.isTizenTv() && targetSpeed > 3) {
+        // On Tizen TV, 4x..10x uses keyframe-safe skip-preview (atlayarak gösterim)
+        if (!this.speedMutedByRate) {
+          this.speedPrevMuted = video.muted;
+          this.speedMutedByRate = true;
+        }
+        video.muted = true;
+        try {
+          video.defaultPlaybackRate = 1;
+          video.playbackRate = 1;
+        } catch {
+          // Ignore
+        }
+        const tickMs = targetSpeed <= 4 ? 3000 : 2000;
+        const jumpSec = Math.max(9, Math.round((targetSpeed - 1) * (tickMs / 1000)));
+        let monotonicTarget = video.currentTime || 0;
+        this.speedScrubTimer = window.setInterval(() => {
+          if (!this.videoEl || this.touchHoldActive || this.playbackSpeed <= 3) return;
+          if (this.videoEl.paused || this.videoEl.seeking) return;
+          const basePos = Math.max(this.videoEl.currentTime || 0, monotonicTarget);
+          const nextPos = basePos + jumpSec;
+          const dur = this.videoEl.duration;
+          if (isFinite(dur) && dur > 0 && nextPos >= dur - 0.5) {
+            this.videoEl.currentTime = dur;
+            this.stopSpeedScrub();
+            return;
+          }
+          monotonicTarget = nextPos;
+          this.videoEl.currentTime = nextPos;
+          this.refreshOsdProgress();
+        }, tickMs);
+      } else if (targetSpeed <= 3) {
+        // Native playbackRate with full audio (up to 3x on mobile/desktop, up to 2x on Tizen TV)
+        if (this.speedMutedByRate) {
+          video.muted = this.speedPrevMuted;
+          this.speedMutedByRate = false;
+        }
+        try {
+          video.defaultPlaybackRate = targetSpeed;
+          video.playbackRate = targetSpeed;
+        } catch {
+          // Ignore
+        }
+      } else {
+        // Mobile / Desktop 4x..10x: try native Chromium playbackRate first (supports up to 16x smoothly)
+        if (!this.speedMutedByRate) {
+          this.speedPrevMuted = video.muted;
+          this.speedMutedByRate = true;
+        }
+        video.muted = true;
+        let appliedNative = false;
+        try {
+          video.defaultPlaybackRate = targetSpeed;
+          video.playbackRate = targetSpeed;
+          appliedNative = Math.abs(video.playbackRate - targetSpeed) < 0.25;
+        } catch {
+          appliedNative = false;
+        }
+        if (!appliedNative) {
+          try {
+            video.defaultPlaybackRate = 1;
+            video.playbackRate = 1;
+          } catch {
+            // Ignore
+          }
+          const tickMs = targetSpeed <= 4 ? 3000 : 2000;
+          const jumpSec = Math.max(9, Math.round((targetSpeed - 1) * (tickMs / 1000)));
+          let monotonicTarget = video.currentTime || 0;
+          this.speedScrubTimer = window.setInterval(() => {
+            if (!this.videoEl || this.touchHoldActive || this.playbackSpeed <= 3) return;
+            if (this.videoEl.paused || this.videoEl.seeking) return;
+            const basePos = Math.max(this.videoEl.currentTime || 0, monotonicTarget);
+            const nextPos = basePos + jumpSec;
+            const dur = this.videoEl.duration;
+            if (isFinite(dur) && dur > 0 && nextPos >= dur - 0.5) {
+              this.videoEl.currentTime = dur;
+              this.stopSpeedScrub();
+              return;
+            }
+            monotonicTarget = nextPos;
+            this.videoEl.currentTime = nextPos;
+            this.refreshOsdProgress();
+          }, tickMs);
+        }
+      }
+    }
+
+    this.syncSpeedPanelUi();
+    this.refreshOsdHints();
+    this.refreshOsdProgress();
+    if (announce) {
+      const badgeText =
+        targetSpeed === 1 ? '⚡ Normal (1x)' : `⚡ Hız: ${formatSpeedLabel(targetSpeed)}`;
+      this.showGestureBadge(badgeText, 1100);
+      if (this.speedPanelOpen) {
+        this.showOsd(this.getPlaybackStatusLabel(), 0);
+      } else if (!this.isPlaybackPaused()) {
+        this.showOsd(this.getPlaybackStatusLabel(), 2500);
+      }
+    }
+  }
+
+  private stepPlaybackSpeed(delta: -1 | 1): void {
+    if (this.currentOptions.isLive) return;
+    const speeds = this.getAvailableSpeeds();
+    const curIdx = this.getPlaybackSpeedIndex(this.playbackSpeed);
+    const nextIdx = Math.max(0, Math.min(speeds.length - 1, curIdx + delta));
+    this.applyPlaybackSpeed(speeds[nextIdx], true);
+  }
+
+  private hideOsd(): void {
+    const osd = this.container.querySelector<HTMLElement>('#player-osd');
+    const closeBtn = this.container.querySelector<HTMLElement>('#player-close-btn');
+    const liveSourcesEl = this.container.querySelector<HTMLElement>('#player-live-sources');
+    const liveChannelsEl = this.container.querySelector<HTMLElement>('#player-live-channels');
+    osd?.classList.remove('visible');
+    closeBtn?.classList.remove('visible');
+    liveSourcesEl?.classList.remove('visible');
+    liveChannelsEl?.classList.remove('visible');
+    if (this.osdTimer !== null) {
+      window.clearTimeout(this.osdTimer);
+      this.osdTimer = null;
+    }
+    if (this.osdTickTimer !== null) {
+      window.clearInterval(this.osdTickTimer);
+      this.osdTickTimer = null;
+    }
+  }
+
+  private applyFixedSeek(direction: -1 | 1, seconds: number): void {
+    if (this.currentOptions.isLive) {
+      this.applyLiveDvrSeek(direction);
+      return;
+    }
+    if (this.usingAvPlay) {
+      const avplay = getAvPlay();
+      if (!avplay) return;
+      if (direction > 0) {
+        avplay.jumpForward(seconds * 1000);
+      } else {
+        avplay.jumpBackward(seconds * 1000);
+      }
+      this.persistProgress();
+      this.refreshOsdProgress();
+      return;
+    }
+    if (!this.videoEl) return;
+    if (direction > 0) {
+      this.videoEl.currentTime = Math.min(
+        isFinite(this.videoEl.duration) ? this.videoEl.duration : Infinity,
+        this.videoEl.currentTime + seconds
+      );
+    } else {
+      this.videoEl.currentTime = Math.max(0, this.videoEl.currentTime - seconds);
+    }
+    this.persistProgress();
+    this.refreshOsdProgress();
+  }
+
   private clearTouchHold(restorePlayback = true): void {
     if (this.touchHoldTimer !== null) {
       window.clearTimeout(this.touchHoldTimer);
@@ -524,14 +971,18 @@ export class VideoPlayer {
     this.hideGestureBadge();
 
     if (restorePlayback && this.videoEl) {
-      try {
-        this.videoEl.playbackRate = 1;
-      } catch {
-        // Ignore
-      }
       this.videoEl.muted = this.touchHoldPrevMuted;
       if (this.touchHoldWasPlaying && this.videoEl.paused) {
         this.videoEl.play().catch(() => {});
+      }
+      if (!this.currentOptions.isLive && this.playbackSpeed !== 1) {
+        this.applyPlaybackSpeed(this.playbackSpeed, false);
+      } else {
+        try {
+          this.videoEl.playbackRate = 1;
+        } catch {
+          // Ignore
+        }
       }
       this.persistProgress();
       this.refreshOsdProgress();
@@ -546,12 +997,13 @@ export class VideoPlayer {
     const video = this.videoEl;
     if (!video) return;
 
-    if (dir > 0 && clamped <= 4) {
+    if (dir > 0 && clamped <= 3) {
       if (this.touchScrubTimer !== null) {
         window.clearInterval(this.touchScrubTimer);
         this.touchScrubTimer = null;
       }
       video.muted = this.touchHoldPrevMuted;
+      this.enablePitchPreservation(video);
       if (video.paused) {
         video.play().catch(() => {});
       }
@@ -564,7 +1016,7 @@ export class VideoPlayer {
       return;
     }
 
-    // For fast-forward 5x..10x or any rewind (-2x..-10x), scrub smoothly on interval
+    // For rewind (-2x) or >3x hold, scrub smoothly on interval
     try {
       video.playbackRate = 1;
     } catch {
@@ -592,6 +1044,9 @@ export class VideoPlayer {
     const closeBtn = this.container.querySelector<HTMLButtonElement>('#player-close-btn');
     const liveChannelsEl = this.container.querySelector<HTMLElement>('#player-live-channels');
     const liveSourcesEl = this.container.querySelector<HTMLElement>('#player-live-sources');
+    const speedPanelEl = this.container.querySelector<HTMLElement>('#player-speed-panel');
+    const speedSliderEl = this.container.querySelector<HTMLInputElement>('#player-speed-slider');
+    const speedPillsEl = this.container.querySelector<HTMLElement>('#player-speed-pills');
     const track = this.container.querySelector<HTMLElement>('#player-progress-track');
     const controls = this.container.querySelector<HTMLElement>('#player-touch-controls');
 
@@ -626,31 +1081,130 @@ export class VideoPlayer {
       });
     }
 
+    if (speedPanelEl) {
+      speedPanelEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const actionBtn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-speed-action]');
+        if (actionBtn) {
+          const act = actionBtn.dataset.speedAction;
+          if (act === 'reset') {
+            this.applyPlaybackSpeed(1, true);
+          } else if (act === 'close') {
+            this.closeSpeedPanel();
+          }
+          return;
+        }
+        const pillBtn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-speed-idx]');
+        if (pillBtn) {
+          const speeds = this.getAvailableSpeeds();
+          const idx = Number(pillBtn.dataset.speedIdx);
+          if (isFinite(idx) && idx >= 0 && idx < speeds.length) {
+            this.applyPlaybackSpeed(speeds[idx], true);
+          }
+        }
+      });
+
+      if (speedSliderEl) {
+        const onSliderChange = () => {
+          const speeds = this.getAvailableSpeeds();
+          const idx = Number(speedSliderEl.value);
+          if (isFinite(idx) && idx >= 0 && idx < speeds.length) {
+            this.applyPlaybackSpeed(speeds[idx], true);
+          }
+        };
+        speedSliderEl.addEventListener('input', onSliderChange);
+        speedSliderEl.addEventListener('change', onSliderChange);
+      }
+
+      // Allow horizontal swipe anywhere on the speed panel (outside pills scroll) to slide speed left/right
+      let panelTouchId: number | null = null;
+      let panelStartX = 0;
+      let panelStartIdx = 0;
+      speedPanelEl.addEventListener(
+        'touchstart',
+        (e) => {
+          e.stopPropagation();
+          const tTarget = e.target as HTMLElement | null;
+          if (tTarget && (tTarget.closest('#player-speed-slider') || tTarget.closest('[data-speed-action]'))) {
+            return;
+          }
+          if (speedPillsEl && tTarget && tTarget.closest('#player-speed-pills')) {
+            return;
+          }
+          if (e.touches.length !== 1) return;
+          panelTouchId = e.touches[0].identifier;
+          panelStartX = e.touches[0].clientX;
+          panelStartIdx = this.getPlaybackSpeedIndex(this.playbackSpeed);
+        },
+        { passive: true }
+      );
+      speedPanelEl.addEventListener(
+        'touchmove',
+        (e) => {
+          e.stopPropagation();
+          if (panelTouchId === null) return;
+          let t: Touch | null = null;
+          for (let i = 0; i < e.touches.length; i++) {
+            if (e.touches[i].identifier === panelTouchId) {
+              t = e.touches[i];
+              break;
+            }
+          }
+          if (!t) return;
+          if (e.cancelable) e.preventDefault();
+          const speeds = this.getAvailableSpeeds();
+          const dx = t.clientX - panelStartX;
+          const stepPx = 26;
+          const nextIdx = Math.max(
+            0,
+            Math.min(speeds.length - 1, panelStartIdx + Math.round(dx / stepPx))
+          );
+          if (speeds[nextIdx] !== this.playbackSpeed) {
+            this.applyPlaybackSpeed(speeds[nextIdx], true);
+          }
+        },
+        { passive: false }
+      );
+      const endPanelTouch = (e: TouchEvent) => {
+        e.stopPropagation();
+        panelTouchId = null;
+        this.lastTouchGestureAt = Date.now();
+      };
+      speedPanelEl.addEventListener('touchend', endPanelTouch, { passive: true });
+      speedPanelEl.addEventListener('touchcancel', endPanelTouch, { passive: true });
+    }
+
     if (wrapper && osd) {
-      // Desktop / non-touch click toggles OSD
+      const uiSelector =
+        '#player-osd, #player-close-btn, #player-live-sources, #player-live-channels, #player-speed-panel';
+
+      // Desktop / non-touch click toggles OSD (or closes speed panel first)
       wrapper.addEventListener('click', (e) => {
         if (Date.now() - this.lastTouchGestureAt < 500) return;
         const target = e.target as HTMLElement | null;
-        if (target && target.closest('#player-osd, #player-close-btn, #player-live-sources, #player-live-channels')) return;
+        if (target && target.closest(uiSelector)) return;
+        if (this.speedPanelOpen) {
+          this.closeSpeedPanel();
+          return;
+        }
         if (osd.classList.contains('visible')) {
-          osd.classList.remove('visible');
-          closeBtn?.classList.remove('visible');
-          liveSourcesEl?.classList.remove('visible');
-          liveChannelsEl?.classList.remove('visible');
+          this.hideOsd();
         } else {
-          const paused = this.videoEl ? this.videoEl.paused : false;
-          this.showOsd(paused ? 'Duraklatıldı' : 'Oynatılıyor', paused ? 0 : 3500);
+          const paused = this.isPlaybackPaused();
+          this.showOsd(this.getPlaybackStatusLabel(), paused ? 0 : 3500);
         }
       });
 
       // Touch gestures:
-      // - Tap left (<25%): rewind 10s
-      // - Tap center (25%..75%): play/pause
-      // - Tap right (>75%): forward 10s
-      // - Hold right (>75%) & slide right: 2x..10x fast-forward
-      // - Hold left (<25%) & slide left: 2x..10x fast-rewind
-      // - Vertical drag on right half (>=50%): volume up/down
-      // - Vertical drag on left half (<50%): brightness up/down
+      // - Single tap anywhere when OSD is hidden: show OSD only (no pause, no seek)
+      // - Single tap center (25%..75%) when OSD is visible: play/pause
+      // - Single tap left/right when OSD is visible: hide OSD (no seek)
+      // - Double tap left (<25%): rewind -10s
+      // - Double tap right (>75%): forward +10s
+      // - Hold right (>75%): locked 2x fast-forward (volume disabled, no 3x/4x jump)
+      // - Hold left (<25%): locked 2x fast-rewind (brightness disabled, no 3x/4x jump)
+      // - Immediate vertical drag on right half (>=50%): volume up/down
+      // - Immediate vertical drag on left half (<50%): brightness up/down
       let activeTouchId: number | null = null;
       let startX = 0;
       let startY = 0;
@@ -668,13 +1222,18 @@ export class VideoPlayer {
         return 0;
       };
 
+      const cancelPendingSingleTap = () => {
+        if (this.singleTapTimer !== null) {
+          window.clearTimeout(this.singleTapTimer);
+          this.singleTapTimer = null;
+        }
+      };
+
       const startVerticalGesture = (mode: 'volume' | 'brightness') => {
+        if (this.touchHoldActive) return;
         if (this.touchHoldTimer !== null) {
           window.clearTimeout(this.touchHoldTimer);
           this.touchHoldTimer = null;
-        }
-        if (this.touchHoldActive) {
-          this.clearTouchHold(true);
         }
         verticalMode = mode;
         verticalBaseVal =
@@ -685,7 +1244,7 @@ export class VideoPlayer {
         'touchstart',
         (e) => {
           const target = e.target as HTMLElement | null;
-          if (target && target.closest('#player-osd, #player-close-btn, #player-live-sources, #player-live-channels')) {
+          if (target && target.closest(uiSelector)) {
             startedInUi = true;
             return;
           }
@@ -707,13 +1266,16 @@ export class VideoPlayer {
           const rect = wrapper.getBoundingClientRect();
           startRatio = rect.width > 0 ? (startX - rect.left) / rect.width : 0.5;
           const zone = getZone(startX, rect);
-          if (zone !== 0 && this.videoEl) {
+          if (zone !== 0 && this.videoEl && !this.speedPanelOpen) {
             this.touchHoldTimer = window.setTimeout(() => {
               this.touchHoldTimer = null;
               if (activeTouchId === null || verticalMode !== 'none' || !this.videoEl) return;
+              cancelPendingSingleTap();
               this.touchHoldActive = true;
               this.touchHoldDir = zone;
-              this.touchHoldPrevMuted = this.videoEl.muted;
+              this.touchHoldPrevMuted = this.speedMutedByRate
+                ? this.speedPrevMuted
+                : this.videoEl.muted;
               this.touchHoldWasPlaying = !this.videoEl.paused;
               this.applyTouchHoldSpeed(zone, 2);
             }, 260);
@@ -741,18 +1303,19 @@ export class VideoPlayer {
             movedTooFarForTap = true;
           }
 
+          // While hold-to-2x (or hold-to-rewind) is active, lock out volume, brightness, and 3x/4x jumps
+          if (this.touchHoldActive) {
+            if (e.cancelable) e.preventDefault();
+            return;
+          }
+
           const rect = wrapper.getBoundingClientRect();
 
-          // Switch into vertical volume/brightness drag if sliding vertically
-          if (verticalMode === 'none') {
+          // Switch into vertical volume/brightness drag only before hold activates
+          if (verticalMode === 'none' && !this.speedPanelOpen) {
             const isVerticalPending =
-              !this.touchHoldActive && Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx) * 1.2;
-            const isVerticalFromHold =
-              this.touchHoldActive &&
-              Math.abs(dy) > 24 &&
-              Math.abs(dy) > Math.abs(dx) * 1.6 &&
-              Math.abs(dx) < 22;
-            if (isVerticalPending || isVerticalFromHold) {
+              Math.abs(dy) > 20 && Math.abs(dy) > Math.abs(dx) * 1.4;
+            if (isVerticalPending) {
               startVerticalGesture(startRatio >= 0.5 ? 'volume' : 'brightness');
             }
           }
@@ -769,20 +1332,6 @@ export class VideoPlayer {
               const applied = this.setCurrentBrightnessLevel(nextVal);
               const pct = Math.round(applied * 100);
               this.showGestureBadge(`☀️ Parlaklık: %${pct}`, 0);
-            }
-            return;
-          }
-
-          if (this.touchHoldActive && this.touchHoldDir !== 0) {
-            if (e.cancelable) e.preventDefault();
-            const slidePx = this.touchHoldDir > 0 ? Math.max(0, dx) : Math.max(0, -dx);
-            const availableSpan =
-              this.touchHoldDir > 0 ? rect.right - startX : startX - rect.left;
-            const maxTravel = Math.max(70, Math.min(180, availableSpan * 0.9));
-            const ratio = Math.min(1, slidePx / maxTravel);
-            const speed = 2 + Math.round(ratio * 8);
-            if (speed !== this.touchHoldSpeed) {
-              this.applyTouchHoldSpeed(this.touchHoldDir, speed);
             }
           }
         },
@@ -805,7 +1354,8 @@ export class VideoPlayer {
         if (!endedTouch) return;
 
         activeTouchId = null;
-        this.lastTouchGestureAt = Date.now();
+        const now = Date.now();
+        this.lastTouchGestureAt = now;
 
         if (verticalMode !== 'none') {
           verticalMode = 'none';
@@ -828,17 +1378,68 @@ export class VideoPlayer {
 
         if (movedTooFarForTap) return;
 
+        if (this.speedPanelOpen) {
+          this.closeSpeedPanel();
+          return;
+        }
+
         const rect = wrapper.getBoundingClientRect();
         const zone = getZone(endedTouch.clientX, rect);
+        const osdVisible = osd.classList.contains('visible');
+
+        // Center zone: single tap shows OSD when hidden, toggles play/pause when OSD is visible
         if (zone === 0) {
-          this.togglePlayPause();
-        } else if (zone < 0) {
-          this.applySeek(-1);
-          this.showGestureBadge('⏪ -10sn', 900);
-        } else {
-          this.applySeek(1);
-          this.showGestureBadge('⏩ +10sn', 900);
+          cancelPendingSingleTap();
+          this.lastTapAt = 0;
+          this.lastTapZone = 0;
+          if (!osdVisible) {
+            const paused = this.isPlaybackPaused();
+            this.showOsd(this.getPlaybackStatusLabel(), paused ? 0 : 3500);
+          } else {
+            this.togglePlayPause();
+          }
+          return;
         }
+
+        // Left / right zones: double-tap seeks ±10s, single-tap only toggles OSD
+        const isDoubleTap =
+          this.lastTapZone === zone && now - this.lastTapAt <= 320;
+
+        if (isDoubleTap) {
+          cancelPendingSingleTap();
+          this.lastTapAt = now;
+          this.lastTapZone = zone;
+          this.applyFixedSeek(zone, 10);
+          this.doubleTapAccumSec += 10;
+          if (this.doubleTapResetTimer !== null) {
+            window.clearTimeout(this.doubleTapResetTimer);
+          }
+          this.doubleTapResetTimer = window.setTimeout(() => {
+            this.doubleTapAccumSec = 0;
+            this.doubleTapResetTimer = null;
+          }, 750);
+          this.showGestureBadge(
+            zone < 0
+              ? `⏪ -${this.doubleTapAccumSec}sn`
+              : `⏩ +${this.doubleTapAccumSec}sn`,
+            900
+          );
+          return;
+        }
+
+        this.lastTapAt = now;
+        this.lastTapZone = zone;
+        this.doubleTapAccumSec = 0;
+        cancelPendingSingleTap();
+        this.singleTapTimer = window.setTimeout(() => {
+          this.singleTapTimer = null;
+          if (osd.classList.contains('visible')) {
+            this.hideOsd();
+          } else {
+            const paused = this.isPlaybackPaused();
+            this.showOsd(this.getPlaybackStatusLabel(), paused ? 0 : 3500);
+          }
+        }, 260);
       };
 
       wrapper.addEventListener('touchend', handleTouchEnd, { passive: true });
@@ -990,6 +1591,8 @@ export class VideoPlayer {
           }
         } else if (action === 'sub') {
           this.handleSubtitleSwitch();
+        } else if (action === 'speed') {
+          this.toggleSpeedPanel();
         }
       });
     }
@@ -1001,20 +1604,26 @@ export class VideoPlayer {
       if (!avplay) return;
       if (avplay.getState() === 'PLAYING') {
         avplay.pause();
-        this.showOsd('Duraklatıldı', 0);
+        this.showOsd(this.getPlaybackStatusLabel(), 0);
       } else {
         avplay.play();
-        this.showOsd('Oynatılıyor', 2500);
+        if (!this.currentOptions.isLive && this.playbackSpeed !== 1) {
+          this.applyPlaybackSpeed(this.playbackSpeed, false);
+        }
+        this.showOsd(this.getPlaybackStatusLabel(), this.speedPanelOpen ? 0 : 2500);
       }
       return;
     }
     if (!this.videoEl) return;
     if (this.videoEl.paused) {
       this.videoEl.play().catch(() => {});
-      this.showOsd('Oynatılıyor', 2500);
+      if (!this.currentOptions.isLive && this.playbackSpeed !== 1) {
+        this.applyPlaybackSpeed(this.playbackSpeed, false);
+      }
+      this.showOsd(this.getPlaybackStatusLabel(), this.speedPanelOpen ? 0 : 2500);
     } else {
       this.videoEl.pause();
-      this.showOsd('Duraklatıldı', 0);
+      this.showOsd(this.getPlaybackStatusLabel(), 0);
     }
   }
 
@@ -1300,6 +1909,7 @@ export class VideoPlayer {
     referer?: string
   ): void {
     this.usingAvPlay = true;
+    this.activeStream = stream;
     document.body.classList.add('avplay-active');
 
     this.container.innerHTML = `
@@ -1308,7 +1918,17 @@ export class VideoPlayer {
         ${this.renderOsdMarkup(title)}
       </div>
     `;
-    this.showOsd('Bağlanıyor...', 4000);
+    if (this.speedPanelOpen) {
+      const panel = this.container.querySelector<HTMLElement>('#player-speed-panel');
+      if (panel) {
+        panel.classList.add('visible');
+        panel.setAttribute('aria-hidden', 'false');
+      }
+      this.syncSpeedPanelUi();
+      this.showOsd(this.getPlaybackStatusLabel(), 0);
+    } else {
+      this.showOsd('Bağlanıyor...', 4000);
+    }
 
     try {
       avplay.open(stream.url);
@@ -1352,6 +1972,16 @@ export class VideoPlayer {
         () => {
           if (!this.usingAvPlay) return;
           this.applySavedAvPlayAudioTrack(avplay);
+          const applyAvPlaySpeedAfterStart = () => {
+            this.switchingEngineForSpeed = false;
+            if (!this.currentOptions.isLive && this.playbackSpeed > 1 && typeof avplay.setSpeed === 'function') {
+              try {
+                avplay.setSpeed(this.playbackSpeed);
+              } catch {
+                // Ignore
+              }
+            }
+          };
           if (this.resumePositionSec > 0 && !this.resumeApplied) {
             this.resumeApplied = true;
             try {
@@ -1359,11 +1989,18 @@ export class VideoPlayer {
                 this.resumePositionSec * 1000,
                 () => {
                   avplay.play();
-                  this.showOsd(`Kaldığı yerden (${formatTime(this.resumePositionSec)})`, 3500);
+                  const wasSpeedSwitch = this.switchingEngineForSpeed;
+                  applyAvPlaySpeedAfterStart();
+                  if (wasSpeedSwitch) {
+                    this.showOsd(this.getPlaybackStatusLabel(), this.speedPanelOpen ? 0 : 2500);
+                  } else {
+                    this.showOsd(`Kaldığı yerden (${formatTime(this.resumePositionSec)})`, 3500);
+                  }
                 },
                 () => {
                   avplay.play();
-                  this.showOsd('Oynatılıyor', 3000);
+                  applyAvPlaySpeedAfterStart();
+                  this.showOsd(this.getPlaybackStatusLabel(), this.speedPanelOpen ? 0 : 3000);
                 }
               );
               return;
@@ -1372,7 +2009,8 @@ export class VideoPlayer {
             }
           }
           avplay.play();
-          this.showOsd('Oynatılıyor', 3000);
+          applyAvPlaySpeedAfterStart();
+          this.showOsd(this.getPlaybackStatusLabel(), this.speedPanelOpen ? 0 : 3000);
         },
         () => {
           this.stopAvPlayOnly();
@@ -1387,6 +2025,7 @@ export class VideoPlayer {
 
   private playWithHtml5(title: string, stream: VideoStream): void {
     this.usingAvPlay = false;
+    this.activeStream = stream;
     document.body.classList.remove('avplay-active');
 
     this.container.innerHTML = `
@@ -1397,10 +2036,20 @@ export class VideoPlayer {
       </div>
     `;
     this.bindTouchControls();
+    if (this.speedPanelOpen) {
+      const panel = this.container.querySelector<HTMLElement>('#player-speed-panel');
+      if (panel) {
+        panel.classList.add('visible');
+        panel.setAttribute('aria-hidden', 'false');
+      }
+      this.syncSpeedPanelUi();
+      this.showOsd(this.getPlaybackStatusLabel(), 0);
+    }
 
     const video = this.container.querySelector('#tv-video') as HTMLVideoElement;
     const curtain = this.container.querySelector('#player-video-curtain') as HTMLElement | null;
     this.videoEl = video;
+    this.enablePitchPreservation(video);
 
     let frameRevealed = false;
     let revealScheduled = false;
@@ -1502,11 +2151,20 @@ export class VideoPlayer {
         this.resumeApplied = true;
         if (!isFinite(video.duration) || this.resumePositionSec < video.duration - 10) {
           video.currentTime = this.resumePositionSec;
-          this.showOsd(`Kaldığı yerden (${formatTime(this.resumePositionSec)})`, 3500);
+          if (!this.switchingEngineForSpeed) {
+            this.showOsd(`Kaldığı yerden (${formatTime(this.resumePositionSec)})`, 3500);
+          }
+          if (!this.currentOptions.isLive && this.playbackSpeed !== 1) {
+            this.applyPlaybackSpeed(this.playbackSpeed, false);
+          }
           return;
         }
       }
-      this.showOsd('Oynatılıyor', 3000);
+      this.switchingEngineForSpeed = false;
+      if (!this.currentOptions.isLive && this.playbackSpeed !== 1) {
+        this.applyPlaybackSpeed(this.playbackSpeed, false);
+      }
+      this.showOsd(this.getPlaybackStatusLabel(), this.speedPanelOpen ? 0 : 3000);
       revealVideoFrame();
     });
     video.addEventListener('timeupdate', () => {
@@ -1524,8 +2182,13 @@ export class VideoPlayer {
         this.resumeApplied = true;
         if (!isFinite(video.duration) || this.resumePositionSec < video.duration - 10) {
           video.currentTime = this.resumePositionSec;
-          this.showOsd(`Kaldığı yerden (${formatTime(this.resumePositionSec)})`, 3500);
+          if (!this.switchingEngineForSpeed) {
+            this.showOsd(`Kaldığı yerden (${formatTime(this.resumePositionSec)})`, 3500);
+          }
         }
+      }
+      if (!this.currentOptions.isLive && this.playbackSpeed !== 1) {
+        this.applyPlaybackSpeed(this.playbackSpeed, false);
       }
       this.refreshOsdProgress();
     });
@@ -1608,6 +2271,24 @@ export class VideoPlayer {
 
   private destroyMedia(): void {
     this.clearTouchHold(false);
+    this.stopSpeedScrub();
+    if (this.singleTapTimer !== null) {
+      window.clearTimeout(this.singleTapTimer);
+      this.singleTapTimer = null;
+    }
+    if (this.doubleTapResetTimer !== null) {
+      window.clearTimeout(this.doubleTapResetTimer);
+      this.doubleTapResetTimer = null;
+    }
+    this.doubleTapAccumSec = 0;
+    this.lastTapAt = 0;
+    this.lastTapZone = 0;
+    this.playbackSpeed = 1;
+    this.speedPanelOpen = false;
+    this.speedMutedByRate = false;
+    this.switchingEngineForSpeed = false;
+    this.activeStream = null;
+    this.enterHoldTriggered = false;
     this.hideGestureBadge();
     this.persistProgress();
     this.resetSeekHold();
@@ -1854,7 +2535,7 @@ export class VideoPlayer {
         : this.subtitles.length > 0
           ? 'Kapalı'
           : 'Yok';
-    hintsEl.innerHTML = `<span>▲ Dil / Ses: ${this.escapeHtml(this.activeAudioLabel)}</span><span>▼ Altyazı: ${this.escapeHtml(subLabel)}</span>`;
+    hintsEl.innerHTML = `<span>▲ Dil / Ses: ${this.escapeHtml(this.activeAudioLabel)}</span><span>⚡ Hız: ${formatSpeedLabel(this.playbackSpeed)} (CH▲/▼ • OK Basılı Tut)</span><span>▼ Altyazı: ${this.escapeHtml(subLabel)}</span>`;
   }
 
   private parseAvPlayAudioLabel(extraInfo: string | undefined, pos: number): string {
@@ -2097,8 +2778,9 @@ export class VideoPlayer {
       this.refreshOsdProgress();
     }, 500);
 
-    if (durationMs > 0) {
+    if (durationMs > 0 && !this.speedPanelOpen) {
       this.osdTimer = window.setTimeout(() => {
+        if (this.speedPanelOpen) return;
         osd?.classList.remove('visible');
         closeBtn?.classList.remove('visible');
         liveSourcesEl?.classList.remove('visible');
@@ -2119,6 +2801,9 @@ export class VideoPlayer {
       e.keyCode === 412
     ) {
       this.resetSeekHold();
+    }
+    if (e.key === 'Enter' || e.key === ' ') {
+      this.enterHoldTriggered = false;
     }
   }
 
@@ -2236,6 +2921,58 @@ export class VideoPlayer {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    const isChannelUpKey =
+      e.keyCode === 427 ||
+      e.key === 'ChannelUp' ||
+      e.key === 'PageUp' ||
+      e.keyCode === 33 ||
+      e.keyCode === 166;
+    const isChannelDownKey =
+      e.keyCode === 428 ||
+      e.key === 'ChannelDown' ||
+      e.key === 'PageDown' ||
+      e.keyCode === 34 ||
+      e.keyCode === 167;
+    const isSpeedToggleKey =
+      e.keyCode === 405 || // ColorF2Yellow
+      e.keyCode === 406 || // ColorF3Blue
+      e.keyCode === 457 || // Info
+      e.keyCode === 82 || // Android Menu
+      e.key === 'ContextMenu' ||
+      e.key === 's' ||
+      e.key === 'S';
+
+    // When speed panel is open, D-Pad Left/Right & CH+/- adjust speed, OK/Back closes it
+    if (this.speedPanelOpen) {
+      if (e.keyCode === 10009 || e.key === 'Escape' || e.key === 'Enter' || e.key === ' ' || isSpeedToggleKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) {
+          this.closeSpeedPanel();
+        }
+        return;
+      }
+      if (e.key === 'ArrowRight' || e.keyCode === 417 || isChannelUpKey || e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.stepPlaybackSpeed(1);
+        return;
+      }
+      if (e.key === 'ArrowLeft' || e.keyCode === 412 || isChannelDownKey || e.key === '-') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.stepPlaybackSpeed(-1);
+        return;
+      }
+      if (e.key === '0') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.applyPlaybackSpeed(1, true);
+        return;
+      }
+      return;
+    }
+
     if (e.keyCode === 10009 || e.key === 'Escape' || e.keyCode === 413) {
       e.preventDefault();
       e.stopPropagation();
@@ -2246,28 +2983,40 @@ export class VideoPlayer {
     // Live TV remote Channel Up / Down keys:
     // ChannelUp moves UP in the visual channel list (-1), ChannelDown moves DOWN (+1)
     if (this.currentOptions.isLive && this.currentOptions.onChannelStep) {
-      if (
-        e.keyCode === 427 ||
-        e.key === 'ChannelUp' ||
-        e.key === 'PageUp' ||
-        e.keyCode === 33 ||
-        e.keyCode === 166
-      ) {
+      if (isChannelUpKey) {
         e.preventDefault();
         e.stopPropagation();
         this.currentOptions.onChannelStep(-1);
         return;
       }
-      if (
-        e.keyCode === 428 ||
-        e.key === 'ChannelDown' ||
-        e.key === 'PageDown' ||
-        e.keyCode === 34 ||
-        e.keyCode === 167
-      ) {
+      if (isChannelDownKey) {
         e.preventDefault();
         e.stopPropagation();
         this.currentOptions.onChannelStep(1);
+        return;
+      }
+    }
+
+    // VOD TV remote speed controls: CH+/CH-, Yellow/Blue/Info/Menu/S
+    if (!this.currentOptions.isLive) {
+      if (isChannelUpKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!this.speedPanelOpen) this.openSpeedPanel();
+        this.stepPlaybackSpeed(1);
+        return;
+      }
+      if (isChannelDownKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!this.speedPanelOpen) this.openSpeedPanel();
+        this.stepPlaybackSpeed(-1);
+        return;
+      }
+      if (isSpeedToggleKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.toggleSpeedPanel();
         return;
       }
     }
@@ -2316,33 +3065,6 @@ export class VideoPlayer {
       return;
     }
 
-    if (this.usingAvPlay) {
-      const avplay = getAvPlay();
-      if (!avplay) return;
-      const state = avplay.getState();
-
-      if (
-        e.key === ' ' ||
-        e.key === 'Enter' ||
-        e.keyCode === 10252 ||
-        e.keyCode === 415 ||
-        e.keyCode === 19
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (state === 'PLAYING' && e.keyCode !== 415) {
-          avplay.pause();
-          this.showOsd('Duraklatıldı', 0);
-        } else {
-          avplay.play();
-          this.showOsd('Oynatılıyor', 2500);
-        }
-      }
-      return;
-    }
-
-    if (!this.videoEl) return;
-
     if (
       e.key === ' ' ||
       e.key === 'Enter' ||
@@ -2352,12 +3074,51 @@ export class VideoPlayer {
     ) {
       e.preventDefault();
       e.stopPropagation();
+
+      // Holding OK/Enter on VOD opens the TV speed selector (works even on minimal D-Pad remotes)
+      if (!this.currentOptions.isLive && (e.key === 'Enter' || e.key === ' ') && e.repeat) {
+        if (!this.enterHoldTriggered) {
+          this.enterHoldTriggered = true;
+          if (this.enterWasPlayingBeforePress && this.isPlaybackPaused()) {
+            this.togglePlayPause();
+          }
+          this.openSpeedPanel();
+        }
+        return;
+      }
+      if (e.repeat) return;
+
+      if (e.key === 'Enter' || e.key === ' ') {
+        this.enterWasPlayingBeforePress = !this.isPlaybackPaused();
+      }
+
+      if (this.usingAvPlay) {
+        const avplay = getAvPlay();
+        if (!avplay) return;
+        const state = avplay.getState();
+        if (state === 'PLAYING' && e.keyCode !== 415) {
+          avplay.pause();
+          this.showOsd(this.getPlaybackStatusLabel(), 0);
+        } else {
+          avplay.play();
+          if (!this.currentOptions.isLive && this.playbackSpeed !== 1) {
+            this.applyPlaybackSpeed(this.playbackSpeed, false);
+          }
+          this.showOsd(this.getPlaybackStatusLabel(), 2500);
+        }
+        return;
+      }
+
+      if (!this.videoEl) return;
       if (this.videoEl.paused && e.keyCode !== 19) {
         this.videoEl.play().catch(() => {});
-        this.showOsd('Oynatılıyor', 2500);
+        if (!this.currentOptions.isLive && this.playbackSpeed !== 1) {
+          this.applyPlaybackSpeed(this.playbackSpeed, false);
+        }
+        this.showOsd(this.getPlaybackStatusLabel(), 2500);
       } else {
         this.videoEl.pause();
-        this.showOsd('Duraklatıldı', 0);
+        this.showOsd(this.getPlaybackStatusLabel(), 0);
       }
     }
   }
