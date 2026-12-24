@@ -1,5 +1,6 @@
 import { SourceAdapter, SourceConfig } from '../types';
 import { canlitvAdapter } from './canlitv';
+import { ddiziAdapter } from './ddizi';
 import { demoAdapter } from './demo';
 import { dizilifeAdapter } from './dizilife';
 import { diziyouAdapter } from './diziyou';
@@ -30,6 +31,13 @@ export const DEFAULT_SOURCES: SourceConfig[] = [
     description: 'Doğrudan HLS ve Türkçe altyazılı yabancı dizi kaynağı',
   },
   {
+    id: 'ddizi',
+    name: 'Yerli Dizi',
+    baseUrl: 'https://www.ddizi.tel',
+    enabled: true,
+    description: 'Yerli, eski ve yabancı diziler (ddizi.tel)',
+  },
+  {
     id: 'dizilife',
     name: 'Dizi & Film',
     baseUrl: 'https://dizi86.life',
@@ -57,6 +65,7 @@ const ADAPTERS: Record<string, SourceAdapter> = {
   radyo: radyoAdapter,
   fullhdfilmizlesene: fullhdFilmizleseneAdapter,
   diziyou: diziyouAdapter,
+  ddizi: ddiziAdapter,
   kultfilmler: kultfilmlerAdapter,
   dizilife: dizilifeAdapter,
   demo: demoAdapter,

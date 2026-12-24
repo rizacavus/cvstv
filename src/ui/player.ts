@@ -8,6 +8,7 @@ import {
   saveWatchProgress,
 } from '../services/storage';
 import { SubtitleTrack, VideoStream } from '../types';
+import { TizenWsolaAudioEngine } from './wsolaAudio';
 
 interface AvPlayTrackInfo {
   type?: string;
@@ -39,12 +40,13 @@ interface AvPlayApi {
   getCurrentTime(): number;
   getDuration(): number;
   setSpeed?: (speed: number) => void;
+  getCurrentTrackInfo?: () => AvPlayTrackInfo[];
   getTotalTrackInfo?: () => AvPlayTrackInfo[];
   setSelectTrack?: (trackType: string, trackIndex: number) => void;
 }
 
 const MOBILE_PLAYBACK_SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10] as const;
-const TIZEN_PLAYBACK_SPEEDS = [1, 1.25, 1.5, 1.75, 2, 3, 4, 6, 8, 10] as const;
+const TIZEN_PLAYBACK_SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 6, 8, 10] as const;
 
 function formatSpeedLabel(speed: number): string {
   return `${speed}x`;
@@ -182,6 +184,8 @@ export class VideoPlayer {
   private activeAudioLabel = 'Varsayılan';
   private activeAvPlayAudioPos = 0;
   private currentAudioTrackIndex: number | undefined;
+  private pendingAudioSwitchNudge = false;
+  private wsolaAudio: TizenWsolaAudioEngine | null = null;
   private subtitles: SubtitleTrack[] = [];
   private activeSubtitleIndex = -1;
   private activeCues: SubtitleCue[] = [];
@@ -683,9 +687,11 @@ export class VideoPlayer {
     if (slider) slider.value = String(idx);
     const noteEl = this.container.querySelector<HTMLElement>('#player-speed-note');
     if (noteEl) {
+      const wsolaStatus = this.isTizenTv() ? this.wsolaAudio?.getDebugStatus() : '';
+      const suffix = wsolaStatus ? ` • ${wsolaStatus}` : ' • Sağa / sola kaydırarak ayarlayın';
       noteEl.textContent =
         this.playbackSpeed <= 3
-          ? '3x dahil sesli oynatma • Sağa / sola kaydırarak ayarlayın'
+          ? `3x dahil sesli oynatma${suffix}`
           : 'Sessiz hızlı ileri sarma • Sağa / sola kaydırarak ayarlayın';
     }
     const speedBtn = this.container.querySelector<HTMLButtonElement>('#player-speed-btn');
@@ -774,6 +780,7 @@ export class VideoPlayer {
         } catch {
           // Ignore
         }
+        this.wsolaAudio?.setRate(2);
         const jumpSec = 8;
         const tickMs = Math.max(4000, Math.round((jumpSec / (targetSpeed - 2)) * 1000));
         let monotonicTarget = video.currentTime || 0;
@@ -794,6 +801,7 @@ export class VideoPlayer {
         }, tickMs);
       } else if (this.isTizenTv() && targetSpeed > 3) {
         // On Tizen TV, 4x..10x uses keyframe-safe skip-preview (atlayarak gösterim)
+        this.wsolaAudio?.setRate(1);
         if (!this.speedMutedByRate) {
           this.speedPrevMuted = video.muted;
           this.speedMutedByRate = true;
@@ -834,6 +842,9 @@ export class VideoPlayer {
           video.playbackRate = targetSpeed;
         } catch {
           // Ignore
+        }
+        if (this.isTizenTv()) {
+          this.wsolaAudio?.setRate(targetSpeed);
         }
       } else {
         // Mobile / Desktop 4x..10x: try native Chromium playbackRate first (supports up to 16x smoothly)
@@ -1745,8 +1756,9 @@ export class VideoPlayer {
     const referer = options.referer;
     if (stream.type === 'iframe') {
       const proxyOrigin = getProxyOrigin();
+      const isDirectEmbed = /youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|ok\.ru/i.test(stream.url);
       const iframeSrc =
-        proxyOrigin !== null && referer
+        proxyOrigin !== null && referer && !isDirectEmbed
           ? `${proxyOrigin}/__proxy?url=${encodeURIComponent(stream.url)}&referer=${encodeURIComponent(referer)}&base=1`
           : stream.url;
       this.container.innerHTML = `
@@ -1773,13 +1785,13 @@ export class VideoPlayer {
       this.bindTouchControls();
       this.showOsd('Yayın hazırlanıyor...', 5000);
 
-      void this.resolveCompatibleHlsUrl(resolvedStream.url).then((compatibleUrl) => {
+      void this.resolveOptimalHlsStream(resolvedStream.url).then(({ url: compatibleUrl, preferHtml5OnTv }) => {
         if (sessionId !== this.playSessionId) return;
         const playStream =
           compatibleUrl !== resolvedStream.url ? { ...resolvedStream, url: compatibleUrl } : resolvedStream;
         const streamReferer = this.inferStreamReferer(stream.url, referer);
 
-        if (avplay) {
+        if (avplay && !preferHtml5OnTv) {
           this.playWithAvPlay(avplay, title, playStream, streamReferer);
           return;
         }
@@ -1788,7 +1800,11 @@ export class VideoPlayer {
       return;
     }
 
-    if (avplay && resolvedStream.type === 'hls') {
+    if (
+      avplay &&
+      !/twimg\.com/i.test(resolvedStream.url) &&
+      (resolvedStream.type === 'hls' || resolvedStream.type === 'mp4')
+    ) {
       this.playWithAvPlay(avplay, title, resolvedStream, referer);
       return;
     }
@@ -1809,7 +1825,10 @@ export class VideoPlayer {
     return fallbackReferer;
   }
 
-  private async resolveCompatibleHlsUrl(masterUrl: string): Promise<string> {
+  private async resolveOptimalHlsStream(
+    masterUrl: string
+  ): Promise<{ url: string; preferHtml5OnTv: boolean }> {
+    const isTwimg = /twimg\.com/i.test(masterUrl);
     try {
       const text = Capacitor.isNativePlatform()
         ? await fetchText(masterUrl)
@@ -1820,7 +1839,7 @@ export class VideoPlayer {
                 done = true;
                 reject(new Error('timeout'));
               }
-            }, 2000);
+            }, 2500);
             fetch(masterUrl)
               .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
               .then((body) => {
@@ -1839,12 +1858,12 @@ export class VideoPlayer {
               });
           });
 
-      if (!text.trimStart().startsWith('#EXTM3U') || !/\bav01\./i.test(text)) {
-        return masterUrl;
+      if (!text.trimStart().startsWith('#EXTM3U') || !text.includes('#EXT-X-STREAM-INF:')) {
+        return { url: masterUrl, preferHtml5OnTv: isTwimg };
       }
 
       const lines = text.split(/\r?\n/);
-      const variants: { uri: string; bandwidth: number; hasAudioRef: boolean }[] = [];
+      const variants: { uri: string; bandwidth: number; audioGroupId: string }[] = [];
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i].trim();
         if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
@@ -1859,20 +1878,29 @@ export class VideoPlayer {
         }
         if (!uri || /\bav01\./i.test(line)) continue;
         const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+        const audioMatch = line.match(/AUDIO="([^"]+)"/i);
         variants.push({
           uri,
           bandwidth: bwMatch ? Number(bwMatch[1]) : 0,
-          hasAudioRef: /AUDIO="/i.test(line),
+          audioGroupId: audioMatch ? audioMatch[1].trim() : '',
         });
       }
 
-      if (variants.length === 0) return masterUrl;
-      const muxed = variants.filter((v) => !v.hasAudioRef);
-      const pool = muxed.length > 0 ? muxed : variants;
-      pool.sort((a, b) => b.bandwidth - a.bandwidth);
-      return new URL(pool[0].uri, masterUrl).toString();
+      const distinctAudioGroups = new Set(variants.map((v) => v.audioGroupId).filter(Boolean));
+      const preferHtml5OnTv = isTwimg || distinctAudioGroups.size > 1;
+
+      if (/\bav01\./i.test(text) && variants.length > 0) {
+        const muxed = variants.filter((v) => !v.audioGroupId);
+        // Never return a bare video-only variant URL when audio lives in separate #EXT-X-MEDIA tracks
+        if (muxed.length > 0) {
+          muxed.sort((a, b) => b.bandwidth - a.bandwidth);
+          return { url: new URL(muxed[0].uri, masterUrl).toString(), preferHtml5OnTv };
+        }
+      }
+
+      return { url: masterUrl, preferHtml5OnTv };
     } catch {
-      return masterUrl;
+      return { url: masterUrl, preferHtml5OnTv: isTwimg };
     }
   }
 
@@ -1946,6 +1974,11 @@ export class VideoPlayer {
         }
       } catch {
         // Optional streaming properties
+      }
+      try {
+        avplay.setStreamingProperty('ADAPTIVE_INFO', 'STARTBITRATE=HIGHEST');
+      } catch {
+        // Optional streaming property
       }
 
       avplay.setListener({
@@ -2073,19 +2106,41 @@ export class VideoPlayer {
     };
 
     if (stream.type === 'hls' && Hls.isSupported()) {
+      this.wsolaAudio?.destroy();
+      this.wsolaAudio = this.isTizenTv() ? new TizenWsolaAudioEngine(video) : null;
       this.hls = new Hls({
         enableWorker: false,
         lowLatencyMode: false,
         enableWebVTT: false,
+        abrEwmaDefaultEstimate: 10_000_000,
+        minAutoBitrate: 1_400_000,
+        capLevelToPlayerSize: false,
       });
       this.hls.subtitleDisplay = false;
       this.hls.subtitleTrack = -1;
       this.hls.loadSource(stream.url);
       this.hls.attachMedia(video);
+      this.hls.on(Hls.Events.FRAG_LOADED, (_evt, data) => {
+        this.wsolaAudio?.onFragLoaded(data);
+      });
+      this.hls.on(Hls.Events.BUFFER_CODECS, (_evt, data) => {
+        this.wsolaAudio?.onBufferCodecs(data);
+      });
+      this.hls.on(Hls.Events.BUFFER_APPENDING, (_evt, data) => {
+        this.wsolaAudio?.onBufferAppending(data);
+      });
       this.hls.on(Hls.Events.MANIFEST_PARSED, () => {
         if (this.hls) {
           this.hls.subtitleDisplay = false;
           this.hls.subtitleTrack = -1;
+          if (this.hls.levels && this.hls.levels.length > 1) {
+            const hasMidHd = this.hls.levels.some(
+              (l) => l.maxBitrate >= 1_400_000 && l.maxBitrate <= 8_500_000
+            );
+            if (!hasMidHd) {
+              this.hls.config.minAutoBitrate = 750_000;
+            }
+          }
         }
         this.disableNativeTextTracks(video);
         this.applySavedHlsAudioTrack();
@@ -2097,6 +2152,22 @@ export class VideoPlayer {
           this.hls.subtitleTrack = -1;
         }
         this.disableNativeTextTracks(video);
+      });
+      this.hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => {
+        this.wsolaAudio?.flush();
+        if (!this.pendingAudioSwitchNudge || !this.videoEl || this.videoEl !== video) return;
+        this.pendingAudioSwitchNudge = false;
+        if (!this.speedMutedByRate && video.muted) {
+          video.muted = false;
+        }
+        // Seek nudge forces MSE audio SourceBuffer to flush & decode the newly selected track
+        if (video.readyState >= 2 && video.currentTime > 0.35) {
+          try {
+            video.currentTime = Math.max(0, video.currentTime - 0.25);
+          } catch {
+            // Ignore
+          }
+        }
       });
       this.hls.on(Hls.Events.ERROR, (_evt, data) => {
         if (data.fatal) {
@@ -2196,7 +2267,7 @@ export class VideoPlayer {
       this.handleStreamCompleted();
     });
     video.addEventListener('error', () => {
-      if (this.currentOptions.isLive && this.alternatives.length > 1) {
+      if (this.alternatives.length > 1) {
         const nextIdx = this.activeAlternativeIndex + 1;
         if (nextIdx < this.alternatives.length) {
           const nextStream = this.alternatives[nextIdx];
@@ -2272,6 +2343,9 @@ export class VideoPlayer {
   private destroyMedia(): void {
     this.clearTouchHold(false);
     this.stopSpeedScrub();
+    this.wsolaAudio?.destroy();
+    this.wsolaAudio = null;
+    this.pendingAudioSwitchNudge = false;
     if (this.singleTapTimer !== null) {
       window.clearTimeout(this.singleTapTimer);
       this.singleTapTimer = null;
@@ -2404,6 +2478,13 @@ export class VideoPlayer {
     if (fillEl) {
       const pct = duration > 0 ? Math.min(100, Math.max(0, (current / duration) * 100)) : 0;
       fillEl.style.width = `${pct.toFixed(1)}%`;
+    }
+    if (this.speedPanelOpen && this.isTizenTv() && this.playbackSpeed <= 3) {
+      const noteEl = this.container.querySelector<HTMLElement>('#player-speed-note');
+      const wsolaStatus = this.wsolaAudio?.getDebugStatus();
+      if (noteEl && wsolaStatus) {
+        noteEl.textContent = `3x dahil sesli oynatma • ${wsolaStatus}`;
+      }
     }
   }
 
@@ -2628,7 +2709,14 @@ export class VideoPlayer {
     if (!this.hls || !this.hls.audioTracks || this.hls.audioTracks.length <= 1) return;
     const tracks = this.hls.audioTracks;
     let targetIdx = -1;
-    if (pref?.audioLabel) {
+    if (
+      typeof this.currentAudioTrackIndex === 'number' &&
+      this.currentAudioTrackIndex >= 0 &&
+      this.currentAudioTrackIndex < tracks.length
+    ) {
+      targetIdx = this.currentAudioTrackIndex;
+    }
+    if (targetIdx < 0 && pref?.audioLabel) {
       const lower = pref.audioLabel.toLowerCase();
       targetIdx = tracks.findIndex((t) => {
         const label = (t.name || formatLanguageCode(t.lang)).toLowerCase();
@@ -2686,13 +2774,48 @@ export class VideoPlayer {
           const allTracks = avplay.getTotalTrackInfo() || [];
           const audioTracks = allTracks.filter((t) => t.type === 'AUDIO' && typeof t.index === 'number');
           if (audioTracks.length > 1) {
-            this.activeAvPlayAudioPos = (this.activeAvPlayAudioPos + 1) % audioTracks.length;
-            this.currentAudioTrackIndex = this.activeAvPlayAudioPos;
-            const picked = audioTracks[this.activeAvPlayAudioPos];
-            avplay.setSelectTrack('AUDIO', picked.index!);
-            const langLabel = this.parseAvPlayAudioLabel(picked.extra_info, this.activeAvPlayAudioPos);
+            if (typeof avplay.getCurrentTrackInfo === 'function') {
+              try {
+                const curTracks = avplay.getCurrentTrackInfo() || [];
+                const curAudio = curTracks.find((t) => t.type === 'AUDIO' && typeof t.index === 'number');
+                if (curAudio && typeof curAudio.index === 'number') {
+                  const foundPos = audioTracks.findIndex((t) => t.index === curAudio.index);
+                  if (foundPos >= 0) this.activeAvPlayAudioPos = foundPos;
+                }
+              } catch {
+                // Ignore
+              }
+            }
+            const nextPos = (this.activeAvPlayAudioPos + 1) % audioTracks.length;
+            this.activeAvPlayAudioPos = nextPos;
+            this.currentAudioTrackIndex = nextPos;
+            const picked = audioTracks[nextPos];
+            const langLabel = this.parseAvPlayAudioLabel(picked.extra_info, nextPos);
+            const curMs = avplay.getCurrentTime() || this.avPlayCurrentMs || 0;
             this.activeAudioLabel = langLabel;
             this.emitTrackPreference();
+            // On Samsung Tizen AVPlay, calling setSelectTrack('AUDIO') while PLAYING on HLS
+            // frequently leaves the second track silent. Re-open at curMs so setSelectTrack
+            // runs cleanly in the READY state inside prepareAsync before play().
+            if (this.activeStream) {
+              const streamToReload = this.activeStream;
+              this.resumePositionSec = curMs > 500 ? curMs / 1000 : 0;
+              this.avPlayCurrentMs = curMs;
+              this.resumeApplied = false;
+              this.currentOptions = {
+                ...this.currentOptions,
+                initialPreference: {
+                  ...this.currentOptions.initialPreference,
+                  audioTrackIndex: nextPos,
+                  audioLabel: langLabel,
+                },
+              };
+              this.stopAvPlayOnly();
+              this.playWithAvPlay(avplay, this.currentTitle, streamToReload, this.currentOptions.referer);
+              this.showOsd(`Ses Dili: ${langLabel}`, 3000);
+              return;
+            }
+            avplay.setSelectTrack('AUDIO', picked.index!);
             this.showOsd(`Ses Dili: ${langLabel}`, 3000);
             return;
           }
@@ -2701,10 +2824,24 @@ export class VideoPlayer {
         }
       }
     } else if (this.hls && this.hls.audioTracks && this.hls.audioTracks.length > 1) {
-      const nextAudioIdx = (this.hls.audioTrack + 1) % this.hls.audioTracks.length;
+      const tracks = this.hls.audioTracks;
+      const curLevel =
+        this.hls.currentLevel >= 0 && this.hls.levels ? this.hls.levels[this.hls.currentLevel] : null;
+      const activeGroupId = curLevel?.audioGroupId;
+      let candidateIndices = tracks.map((_, i) => i);
+      if (activeGroupId) {
+        const sameGroup = candidateIndices.filter((i) => tracks[i].groupId === activeGroupId);
+        if (sameGroup.length > 1) {
+          candidateIndices = sameGroup;
+        }
+      }
+      const curIdx = this.hls.audioTrack >= 0 ? this.hls.audioTrack : (this.currentAudioTrackIndex ?? candidateIndices[0]);
+      const posInCandidates = candidateIndices.indexOf(curIdx);
+      const nextAudioIdx = candidateIndices[(posInCandidates + 1 + candidateIndices.length) % candidateIndices.length];
+      this.pendingAudioSwitchNudge = true;
       this.hls.audioTrack = nextAudioIdx;
       this.currentAudioTrackIndex = nextAudioIdx;
-      const track = this.hls.audioTracks[nextAudioIdx];
+      const track = tracks[nextAudioIdx];
       const label = track.name || formatLanguageCode(track.lang);
       this.activeAudioLabel = label;
       this.emitTrackPreference();
@@ -2921,6 +3058,7 @@ export class VideoPlayer {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    this.wsolaAudio?.resumeContext();
     const isChannelUpKey =
       e.keyCode === 427 ||
       e.key === 'ChannelUp' ||

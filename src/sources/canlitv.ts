@@ -662,6 +662,13 @@ export const canlitvAdapter: SourceAdapter = {
       });
     });
 
+    if (channelKey === 'trt1' && streams.length > 1) {
+      const firstStream = streams.shift();
+      if (firstStream) {
+        streams.push(firstStream);
+      }
+    }
+
     if (streams.length === 0 && embeddedIframeUrl) {
       addStream({
         label: 'Web Oynatıcı (Canlı)',
